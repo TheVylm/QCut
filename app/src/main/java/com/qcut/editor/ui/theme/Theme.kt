@@ -6,16 +6,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 object QCutColors {
-    val Background = Color(0xFF101118)
-    val Surface = Color(0xFF191B25)
-    val SurfaceElevated = Color(0xFF252837)
-    val Hairline = Color(0xFF343747)
-    val TextPrimary = Color(0xFFF4F3FA)
-    val TextSecondary = Color(0xFFACB0C4)
-    val Accent = Color(0xFFC6F984)
-    val OnAccent = Color(0xFF17230D)
-    val Lavender = Color(0xFFD4C8FF)
-    val Stage = Color(0xFF0A0B10)
+    val Background = Color(0xFF171819)
+    val Surface = Color(0xFF202223)
+    val SurfaceElevated = Color(0xFF2C2F31)
+    val Hairline = Color(0xFF373A3D)
+    val Outline = Color(0xFF54595D)
+    val TextPrimary = Color(0xFFF3F4F4)
+    val TextSecondary = Color(0xFFA8ADB0)
+    val Accent = Color(0xFF8FBBF5)
+    val OnAccent = Color(0xFF102339)
+    val Stage = Color(0xFF0F1011)
+    val Timeline = Color(0xFF161819)
     val SafeZoneWarning = Color(0xFFFFB340)
     val Danger = Color(0xFFFF453A)
 }
@@ -25,7 +26,7 @@ private val QCutDarkScheme = darkColorScheme(
     onPrimary = QCutColors.OnAccent,
     primaryContainer = QCutColors.SurfaceElevated,
     onPrimaryContainer = QCutColors.Accent,
-    secondary = QCutColors.Lavender,
+    secondary = QCutColors.Accent,
     background = QCutColors.Background,
     onBackground = QCutColors.TextPrimary,
     surface = QCutColors.Surface,

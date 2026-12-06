@@ -64,9 +64,10 @@ fun RenderScreen(project: QCutProject, onDone: () -> Unit, onCancel: () -> Unit)
             Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(Modifier.size(80.dp).background(QCutColors.SurfaceElevated, RoundedCornerShape(24.dp)),
-                contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(40.dp), tint = if (failed) QCutColors.Danger else QCutColors.Accent)
+            if (!finished && !failed) {
+                ExportSphere(progress, Modifier.size(220.dp))
+            } else {
+                Icon(icon, null, Modifier.size(34.dp), tint = if (failed) QCutColors.Danger else QCutColors.Accent)
             }
             Spacer(Modifier.height(20.dp))
             Text(when {

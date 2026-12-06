@@ -1,3 +1,4 @@
+import json
 import re
 import subprocess
 import time
@@ -72,11 +73,15 @@ try:
     find("Видео сохранено", timeout=100)
     screenshot("saved")
     adb("pull", "/sdcard/Movies/QCut/Проект 1.mp4", str(OUTPUT / "exported.mp4"))
-    probe = subprocess.check_output([
+    probe = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-        "stream=codec_name,width,height", "-of", "csv=p=0", str(OUTPUT / "exported.mp4"),
-    ], text=True).strip()
-    assert probe in {"h264,720,1280", "h264,1280,720"}, probe
+        "stream=codec_name,width,height:stream_side_data=rotation",
+        "-of", "json", str(OUTPUT / "exported.mp4"),
+    ], text=True))["streams"][0]
+    width, height = probe["width"], probe["height"]
+    if any(abs(data.get("rotation", 0)) % 180 == 90 for data in probe.get("side_data_list", [])):
+        width, height = height, width
+    assert (probe["codec_name"], width, height) == ("h264", 720, 1280), probe
 finally:
     screenshot("last-screen")
     (OUTPUT / "logcat.txt").write_text(adb("logcat", "-d", "-t", "2500", check=False))

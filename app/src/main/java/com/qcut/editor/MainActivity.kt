@@ -81,13 +81,19 @@ private fun QCutApp(repository: ProjectRepository) {
         return
     }
 
-    when (screen) {
-        AppScreen.HOME -> Unit
-        AppScreen.EDITOR -> EditorScreen(project, ::saveProject,
-            onBack = { screen = AppScreen.HOME }, onExport = { screen = AppScreen.EXPORT })
-        AppScreen.EXPORT -> ExportScreen(project, onUpdateConfig = { saveProject(project.copy(exportConfig = it)) },
-            onBack = { screen = AppScreen.EDITOR }, onStartRender = { screen = AppScreen.RENDER })
-        AppScreen.RENDER -> RenderScreen(project, onDone = { screen = AppScreen.EDITOR },
-            onCancel = { screen = AppScreen.EXPORT })
+    Box(Modifier.fillMaxSize()) {
+        EditorScreen(
+            project, ::saveProject,
+            onBack = { screen = AppScreen.HOME }, onExport = { screen = AppScreen.EXPORT }
+        )
+        if (screen == AppScreen.EXPORT) {
+            ExportScreen(project, onUpdateConfig = { saveProject(project.copy(exportConfig = it)) },
+                onBack = { screen = AppScreen.EDITOR }, onStartRender = { screen = AppScreen.RENDER })
+        }
+        if (screen == AppScreen.RENDER) {
+            Surface(Modifier.fillMaxSize(), color = QCutColors.Background) {
+                RenderScreen(project, onDone = { screen = AppScreen.EDITOR }, onCancel = { screen = AppScreen.EXPORT })
+            }
+        }
     }
 }

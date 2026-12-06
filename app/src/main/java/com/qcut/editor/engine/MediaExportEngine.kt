@@ -92,6 +92,7 @@ class MediaExportEngine(private val context: Context) {
         val effects = Effects(emptyList(), listOf(presentation))
         val footage = project.clips.map { clip ->
             EditedMediaItem.Builder(clip.toMediaItem())
+                .setRemoveAudio(clip.volume <= 0f)
                 .setFrameRate(30)
                 .setEffects(effects)
                 .build()
