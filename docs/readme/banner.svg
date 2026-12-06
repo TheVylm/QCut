@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="270" viewBox="0 0 1040 270">
+  <title>QCut — видеоредактор для Android</title>
+  <rect x="1" y="1" width="1038" height="268" rx="22" fill="#111112" stroke="#323235" stroke-width="2"/>
+  <g fill="none" stroke="#323235" stroke-width="1">
+    <path d="M624 67H988M624 105H988M624 151H988M624 197H988"/>
+    <path d="M650 67v11m42-11v7m42-7v11m42-11v7m42-7v11m42-11v7m42-7v11m42-11v7"/>
+  </g>
+  <rect x="650" y="112" width="147" height="31" rx="5" fill="#28232f" stroke="#b698f7"/>
+  <rect x="803" y="112" width="142" height="31" rx="5" fill="#242426"/>
+  <rect x="727" y="158" width="180" height="30" rx="5" fill="#242426"/>
+  <path d="M803 83v122" stroke="#b698f7" stroke-width="2"/>
+  <circle cx="803" cy="83" r="4" fill="#b698f7"/>
+  <rect x="55" y="70" width="72" height="72" rx="15" fill="#b698f7"/>
+  <g fill="none" stroke="#211539" stroke-width="5.5" stroke-linecap="round">
+    <circle cx="89" cy="104" r="14"/>
+    <path d="m99 114 10 10"/>
+  </g>
+  <circle cx="89" cy="104" r="3" fill="#211539"/>
+  <g font-family="system-ui, Segoe UI, sans-serif">
+    <text x="146" y="125" fill="#f5f5f5" font-size="57" font-weight="700">QCut</text>
+    <text x="55" y="184" fill="#f5f5f5" font-size="23" font-weight="500">Бесплатный видеоредактор для Android</text>
+    <text x="55" y="216" fill="#ababae" font-size="17">Монтаж, субтитры и экспорт на устройстве</text>
+  </g>
+</svg>
