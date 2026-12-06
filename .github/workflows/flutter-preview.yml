@@ -86,8 +86,11 @@ jobs:
             --notes "Предпросмотр Flutter для Android. Устанавливается рядом с нативной QCut. Экспорт и очистка речи доступны как демонстрации интерфейса."
 
   ios:
+    needs: android
     runs-on: macos-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: mobile
@@ -101,4 +104,24 @@ jobs:
           flutter-version: "3.50.2"
           cache: true
       - run: flutter pub get
-      - run: flutter build ios --simulator --no-codesign --no-pub
+      - name: Build unsigned iOS IPA
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          flutter build ios --release --no-codesign --no-pub
+          version=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          mkdir -p build/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ipa/Payload/
+          (cd build/ipa && zip -qr "../../QCut-Flutter-v$version-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qcut-flutter-ios-unsigned
+          path: mobile/QCut-Flutter-v*-unsigned.ipa
+      - name: Attach unsigned IPA to release
+        if: github.ref_type == 'tag' || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#flutter-v}"
+          gh release upload "$RELEASE_TAG" "QCut-Flutter-v$version-unsigned.ipa" --clobber

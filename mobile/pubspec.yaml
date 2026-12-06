@@ -1,7 +1,7 @@
 name: studio
 description: "QCut cross-platform editing preview."
 publish_to: 'none'
-version: 0.4.0-preview+8
+version: 0.4.1-preview+9
 
 environment:
   sdk: ^3.14.2

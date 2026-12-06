@@ -76,7 +76,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
   Future<void> _create({String? initialTool}) async {
     final store = _store;
     if (store == null) return;
-    var format = FrameFormat.landscape;
+    var format = FrameFormat.portrait;
     final selected = await showModalBottomSheet<FrameFormat>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -87,22 +87,25 @@ class _ProjectsPageState extends State<ProjectsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const PanelTitle('Формат проекта'),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                const PanelTitle('Выберите формат видео'),
+                const SizedBox(height: 14),
+                Row(
                   children: [
                     for (final option in FrameFormat.values)
-                      ChoiceChip(
-                        label: Text(option.label),
-                        selected: option == format,
-                        onSelected: (_) =>
-                            setModalState(() => format = option),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: _FormatIconCard(
+                            format: option,
+                            selected: option == format,
+                            onTap: () =>
+                                setModalState(() => format = option),
+                          ),
+                        ),
                       ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
                 GradientButton(
                   label: 'Создать проект',
                   icon: Icons.add_circle_outline,
@@ -895,4 +898,72 @@ class _Logo extends StatelessWidget {
     ),
     child: Icon(Icons.play_arrow_rounded, color: QCut.onAccent, size: size * 0.68),
   );
+}
+
+class _FormatIconCard extends StatelessWidget {
+  const _FormatIconCard({
+    required this.format,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final FrameFormat format;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final (w, h, hint) = switch (format) {
+      FrameFormat.portrait => (18.0, 30.0, 'Shorts'),
+      FrameFormat.landscape => (30.0, 18.0, 'YouTube'),
+      FrameFormat.square => (24.0, 24.0, 'Пост'),
+      FrameFormat.tall => (20.0, 26.0, 'Лента'),
+    };
+    return QCard(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+      borderColor: selected ? QCut.accent : QCut.line,
+      color: selected ? QCut.accent.withValues(alpha: 0.18) : QCut.raised,
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 34,
+            child: Center(
+              child: Container(
+                width: w,
+                height: h,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: selected ? QCut.accentSoft : QCut.dim,
+                    width: 2,
+                  ),
+                  color: selected
+                      ? QCut.accent.withValues(alpha: 0.28)
+                      : Colors.transparent,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            format.label,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              color: selected ? QCut.ink : QCut.dim,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            hint,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10, color: QCut.dim),
+          ),
+        ],
+      ),
+    );
+  }
 }

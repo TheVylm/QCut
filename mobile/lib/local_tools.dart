@@ -1,11 +1,91 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'color_matrix.dart';
 import 'projects.dart';
 import 'theme.dart';
+
+class _AudioAnalysis {
+  const _AudioAnalysis({
+    required this.hasAudio,
+    required this.waveform,
+    required this.pauses,
+    required this.speechSegments,
+  });
+
+  final bool hasAudio;
+  final List<double> waveform;
+  final List<(int, int)> pauses;
+  final List<(int, int)> speechSegments;
+
+  static const _channel = MethodChannel('com.qcut.studio/audio');
+
+  static Future<_AudioAnalysis?> analyze(
+    Project? project,
+    Projects? storage, {
+    int minPauseMs = 600,
+  }) async {
+    if (project == null || storage == null) return null;
+    final videoClip = project.clips.where((c) => !c.isImage).firstOrNull;
+    if (videoClip == null) {
+      return const _AudioAnalysis(
+        hasAudio: false,
+        waveform: [],
+        pauses: [],
+        speechSegments: [],
+      );
+    }
+    try {
+      final path = storage.media(videoClip.file).path;
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'analyzeAudio',
+        {
+          'path': path,
+          'inMs': videoClip.inMs,
+          'outMs': videoClip.outMs,
+          'minPauseMs': minPauseMs,
+        },
+      );
+      if (res == null) return null;
+      final hasAudio = res['hasAudio'] as bool? ?? false;
+      final wave = (res['waveform'] as List?)
+              ?.map((e) => (e as num).toDouble())
+              .toList() ??
+          const [];
+      final pauses = (res['pauses'] as List?)
+              ?.map((e) {
+                final m = Map<String, dynamic>.from(e as Map);
+                return (
+                  (m['startMs'] as num).toInt(),
+                  (m['endMs'] as num).toInt(),
+                );
+              })
+              .toList() ??
+          const [];
+      final speech = (res['speechSegments'] as List?)
+              ?.map((e) {
+                final m = Map<String, dynamic>.from(e as Map);
+                return (
+                  (m['startMs'] as num).toInt(),
+                  (m['endMs'] as num).toInt(),
+                );
+              })
+              .toList() ??
+          const [];
+      return _AudioAnalysis(
+        hasAudio: hasAudio,
+        waveform: wave,
+        pauses: pauses,
+        speechSegments: speech,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
 
 class ToolsPage extends StatefulWidget {
   const ToolsPage({
@@ -172,6 +252,7 @@ class _ToolsPageState extends State<ToolsPage> {
           MaterialPageRoute<void>(
             builder: (_) => SpeechReviewPage(
               project: _currentProject,
+              storage: widget.storage,
               onApplyProject: _applyAndNotify,
             ),
           ),
@@ -181,11 +262,12 @@ class _ToolsPageState extends State<ToolsPage> {
         category: 'Текст',
         icon: Icons.closed_caption_outlined,
         title: 'Автосубтитры',
-        subtitle: 'Создание субтитров из речи (офлайн)',
+        subtitle: 'Анализ речи и субтитры из озвучки видео',
         onTap: (ctx) => Navigator.of(ctx).push(
           MaterialPageRoute<void>(
             builder: (_) => AutoSubtitlesPage(
               project: _currentProject,
+              storage: widget.storage,
               onApplyProject: _applyAndNotify,
             ),
           ),
@@ -424,10 +506,12 @@ class SpeechReviewPage extends StatefulWidget {
   const SpeechReviewPage({
     super.key,
     this.project,
+    this.storage,
     this.onApplyProject,
   });
 
   final Project? project;
+  final Projects? storage;
   final ValueChanged<Project>? onApplyProject;
 
   @override
@@ -444,6 +528,35 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
   bool _autoDelete = true;
   bool _playing = false;
   Timer? _playTimer;
+  List<double>? _realWaveform;
+  List<_SampleCut>? _realCuts;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadRealAudio());
+  }
+
+  Future<void> _loadRealAudio() async {
+    final res = await _AudioAnalysis.analyze(
+      widget.project,
+      widget.storage,
+      minPauseMs: _minPause,
+    );
+    if (!mounted || res == null || !res.hasAudio) return;
+    setState(() {
+      _realWaveform = res.waveform;
+      _realCuts = [
+        for (final (s, e) in res.pauses)
+          _SampleCut(
+            s,
+            e,
+            'Пауза ${((e - s) / 1000).toStringAsFixed(1)} с',
+            CutKind.pause,
+          ),
+      ];
+    });
+  }
 
   int get _totalDurationMs =>
       (widget.project != null && widget.project!.durationMs > 2000)
@@ -520,7 +633,8 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
   @override
   Widget build(BuildContext context) {
     final totalMs = _totalDurationMs;
-    final visible = _samples.where(
+    final sourceList = _realCuts ?? _samples;
+    final visible = sourceList.where(
       (cut) =>
           _groups.contains(cut.kind) &&
           (cut.kind != CutKind.pause || cut.end - cut.start >= _minPause),
@@ -615,6 +729,7 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                               .toList(),
                           _cursor,
                           totalMs,
+                          _realWaveform,
                         ),
                       ),
                     ),
@@ -1022,10 +1137,12 @@ class AutoSubtitlesPage extends StatefulWidget {
   const AutoSubtitlesPage({
     super.key,
     this.project,
+    this.storage,
     this.onApplyProject,
   });
 
   final Project? project;
+  final Projects? storage;
   final ValueChanged<Project>? onApplyProject;
 
   @override
@@ -1035,33 +1152,84 @@ class AutoSubtitlesPage extends StatefulWidget {
 class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
   String _lang = 'Русский';
   bool _analyzing = false;
-  bool _generated = false;
-  final List<(int, int, String)> _items = [
-    (0, 2400, 'Привет! Сегодня покажу монтаж в QCut.'),
-    (2600, 5400, 'Все эффекты и ИИ работают прямо на телефоне.'),
-    (5600, 8400, 'Без подписок и водяных знаков.'),
-  ];
+  bool _analyzed = false;
+  bool _noAudio = false;
+  final List<({int startMs, int endMs, TextEditingController controller})> _segments = [];
+
+  @override
+  void dispose() {
+    for (final s in _segments) {
+      s.controller.dispose();
+    }
+    super.dispose();
+  }
 
   Future<void> _runRecognition() async {
-    setState(() => _analyzing = true);
-    await Future<void>.delayed(const Duration(milliseconds: 900));
+    setState(() {
+      _analyzing = true;
+      _noAudio = false;
+    });
+    final res = await _AudioAnalysis.analyze(
+      widget.project,
+      widget.storage,
+      minPauseMs: 400,
+    );
     if (!mounted) return;
+
+    for (final s in _segments) {
+      s.controller.dispose();
+    }
+    _segments.clear();
+
+    if (res == null || !res.hasAudio || res.speechSegments.isEmpty) {
+      setState(() {
+        _analyzing = false;
+        _analyzed = true;
+        _noAudio = true;
+      });
+      return;
+    }
+
+    for (var i = 0; i < res.speechSegments.length; i++) {
+      final (s, e) = res.speechSegments[i];
+      _segments.add((
+        startMs: s,
+        endMs: e,
+        controller: TextEditingController(text: 'Речь ${i + 1} (${formatTime(s)}–${formatTime(e)})'),
+      ));
+    }
+
     setState(() {
       _analyzing = false;
-      _generated = true;
+      _analyzed = true;
+      _noAudio = false;
+    });
+  }
+
+  void _addManualSegment() {
+    final lastEnd = _segments.isEmpty ? 0 : _segments.last.endMs + 200;
+    setState(() {
+      _noAudio = false;
+      _analyzed = true;
+      _segments.add((
+        startMs: lastEnd,
+        endMs: lastEnd + 2500,
+        controller: TextEditingController(text: ''),
+      ));
     });
   }
 
   void _applySubtitles() {
     final project = widget.project;
-    if (project != null && widget.onApplyProject != null) {
+    final nonEmpty = _segments.where((s) => s.controller.text.trim().isNotEmpty).toList();
+    if (project != null && widget.onApplyProject != null && nonEmpty.isNotEmpty) {
       final overlays = <TextOverlayItem>[
-        for (var i = 0; i < _items.length; i++)
+        for (var i = 0; i < nonEmpty.length; i++)
           TextOverlayItem(
             id: 'sub-${DateTime.now().microsecondsSinceEpoch}-$i',
-            text: _items[i].$3,
-            startMs: _items[i].$1,
-            endMs: _items[i].$2,
+            text: nonEmpty[i].controller.text.trim(),
+            startMs: nonEmpty[i].startMs,
+            endMs: nonEmpty[i].endMs,
             isSubtitle: true,
           ),
       ];
@@ -1071,7 +1239,7 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
     }
     Navigator.pop(context);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Добавлено ${_items.length} субтитров на таймлайн')),
+      SnackBar(content: Text('Добавлено ${nonEmpty.length} субтитров на таймлайн')),
     );
   }
 
@@ -1083,7 +1251,7 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const PanelTitle('Язык речи'),
+            const PanelTitle('Язык озвучки'),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -1097,37 +1265,75 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
               ],
             ),
             const SizedBox(height: 16),
-            if (!_generated)
-              GradientButton(
-                icon: _analyzing ? Icons.hourglass_top : Icons.closed_caption,
-                label: _analyzing
-                    ? 'Распознавание речи (офлайн)...'
-                    : 'Создать субтитры',
-                onPressed: _analyzing ? null : _runRecognition,
+            GradientButton(
+              icon: _analyzing ? Icons.hourglass_top : Icons.graphic_eq,
+              label: _analyzing
+                  ? 'Анализ аудиодорожки видео...'
+                  : 'Найти речь в видео',
+              onPressed: _analyzing ? null : _runRecognition,
+            ),
+            if (_analyzed && _noAudio) ...[
+              const SizedBox(height: 16),
+              QCard(
+                borderColor: QCut.line,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'В выбранном видео не найдено речевых фрагментов или звуковой дорожки.',
+                      style: TextStyle(color: QCut.dim, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: _addManualSegment,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Добавить субтитр вручную'),
+                    ),
+                  ],
+                ),
               ),
-            if (_generated) ...[
-              const PanelTitle('Распознанные фразы'),
-              const SizedBox(height: 10),
-              for (var i = 0; i < _items.length; i++) ...[
+            ],
+            if (_analyzed && !_noAudio) ...[
+              const SizedBox(height: 18),
+              PanelTitle(
+                'Найденные речевые фрагменты (${_segments.length})',
+                trailing: IconButton(
+                  tooltip: 'Добавить фрагмент',
+                  onPressed: _addManualSegment,
+                  icon: const Icon(Icons.add_circle_outline, color: QCut.accentSoft),
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (var i = 0; i < _segments.length; i++) ...[
                 QCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${formatTime(_items[i].$1)}–${formatTime(_items[i].$2)}',
-                        style: QCut.mono,
+                      Row(
+                        children: [
+                          Text(
+                            '${formatTime(_segments[i].startMs, tenths: true)} – ${formatTime(_segments[i].endMs, tenths: true)}',
+                            style: QCut.mono,
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => setState(() {
+                              _segments[i].controller.dispose();
+                              _segments.removeAt(i);
+                            }),
+                            icon: const Icon(Icons.delete_outline, size: 18, color: QCut.dim),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          _items[i].$3,
-                          style: const TextStyle(fontSize: 13),
+                      TextField(
+                        controller: _segments[i].controller,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          hintText: 'Введите текст озвучки для этого фрагмента...',
+                          border: OutlineInputBorder(),
                         ),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => setState(() => _items.removeAt(i)),
-                        icon: const Icon(Icons.delete_outline, size: 18, color: QCut.dim),
                       ),
                     ],
                   ),
@@ -1137,8 +1343,8 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
               const SizedBox(height: 12),
               GradientButton(
                 icon: Icons.check,
-                label: 'Добавить на таймлайн (${_items.length})',
-                onPressed: _items.isEmpty ? null : _applySubtitles,
+                label: 'Добавить на таймлайн (${_segments.length})',
+                onPressed: _segments.isEmpty ? null : _applySubtitles,
               ),
             ],
           ],
@@ -1375,10 +1581,11 @@ class _SplitClipper extends CustomClipper<Rect> {
 }
 
 class _SpeechWave extends CustomPainter {
-  _SpeechWave(this.cuts, this.cursor, this.totalMs);
+  _SpeechWave(this.cuts, this.cursor, this.totalMs, this.waveform);
   final List<_SampleCut> cuts;
   final int cursor;
   final int totalMs;
+  final List<double>? waveform;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1390,7 +1597,7 @@ class _SpeechWave extends CustomPainter {
       ..strokeWidth = 1;
     final wave = Paint()
       ..color = QCut.dim
-      ..strokeWidth = 1.3;
+      ..strokeWidth = 1.5;
     final random = math.Random(9);
     final center = size.height / 2;
 
@@ -1407,14 +1614,25 @@ class _SpeechWave extends CustomPainter {
       canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(4)), selection);
       canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(4)), border);
     }
-    for (var x = 2.0; x < size.width - 2; x += 2.5) {
-      final envelope = .17 + .83 * math.sin(x * .036).abs();
-      final height = (4 + random.nextDouble() * 34) * envelope;
-      canvas.drawLine(
-        Offset(x, center - height),
-        Offset(x, center + height),
-        wave,
-      );
+
+    final real = waveform;
+    if (real != null && real.isNotEmpty) {
+      final step = size.width / real.length;
+      for (var i = 0; i < real.length; i++) {
+        final x = i * step + step * 0.5;
+        final h = math.max(3.0, real[i] * (size.height * 0.42));
+        canvas.drawLine(Offset(x, center - h), Offset(x, center + h), wave);
+      }
+    } else {
+      for (var x = 2.0; x < size.width - 2; x += 2.5) {
+        final envelope = .17 + .83 * math.sin(x * .036).abs();
+        final height = (4 + random.nextDouble() * 34) * envelope;
+        canvas.drawLine(
+          Offset(x, center - height),
+          Offset(x, center + height),
+          wave,
+        );
+      }
     }
     final playhead = cursor * size.width / math.max(1, totalMs);
     canvas.drawLine(
@@ -1430,5 +1648,6 @@ class _SpeechWave extends CustomPainter {
   bool shouldRepaint(_SpeechWave oldDelegate) =>
       oldDelegate.cursor != cursor ||
       oldDelegate.cuts != cuts ||
-      oldDelegate.totalMs != totalMs;
+      oldDelegate.totalMs != totalMs ||
+      oldDelegate.waveform != waveform;
 }
