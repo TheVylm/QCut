@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:animations/animations.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'editor.dart';
@@ -226,12 +228,25 @@ class _ProjectsPageState extends State<ProjectsPage> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
-            child: switch (_tab) {
-              0 => _buildHome(),
-              1 => _buildProjectsTab(),
-              2 => _buildResourcesTab(),
-              _ => _buildProfileTab(),
-            },
+            child: PageTransitionSwitcher(
+              duration: const Duration(milliseconds: 220),
+              transitionBuilder: (child, anim, secondAnim) =>
+                  FadeThroughTransition(
+                    animation: anim,
+                    secondaryAnimation: secondAnim,
+                    fillColor: QCut.canvas,
+                    child: child,
+                  ),
+              child: KeyedSubtree(
+                key: ValueKey(_tab),
+                child: switch (_tab) {
+                  0 => _buildHome(),
+                  1 => _buildProjectsTab(),
+                  2 => _buildResourcesTab(),
+                  _ => _buildProfileTab(),
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -323,7 +338,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
                   icon: Icons.add_circle,
                   height: 54,
                   onPressed: _store == null ? null : () => _create(),
-                ),
+                ).animate().fadeIn(duration: 280.ms).slideY(begin: 0.06),
                 const SizedBox(height: 12),
                 Row(
                   children: [

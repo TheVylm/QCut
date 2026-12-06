@@ -108,8 +108,12 @@ class TextOverlayItem {
     required this.startMs,
     required this.endMs,
     this.colorValue = 0xFFFFFFFF,
-    this.fontSize = 24,
+    this.fontSize = 22,
     this.isSubtitle = false,
+    this.fontFamily = 'Обычный',
+    this.animation = 'Появление',
+    this.offsetX = 0.0,
+    this.offsetY = 0.0,
   });
 
   final String id;
@@ -119,6 +123,10 @@ class TextOverlayItem {
   final int colorValue;
   final double fontSize;
   final bool isSubtitle;
+  final String fontFamily;
+  final String animation;
+  final double offsetX;
+  final double offsetY;
 
   TextOverlayItem copyWith({
     String? text,
@@ -126,6 +134,10 @@ class TextOverlayItem {
     int? endMs,
     int? colorValue,
     double? fontSize,
+    String? fontFamily,
+    String? animation,
+    double? offsetX,
+    double? offsetY,
   }) => TextOverlayItem(
     id: id,
     text: text ?? this.text,
@@ -134,6 +146,10 @@ class TextOverlayItem {
     colorValue: colorValue ?? this.colorValue,
     fontSize: fontSize ?? this.fontSize,
     isSubtitle: isSubtitle,
+    fontFamily: fontFamily ?? this.fontFamily,
+    animation: animation ?? this.animation,
+    offsetX: offsetX ?? this.offsetX,
+    offsetY: offsetY ?? this.offsetY,
   );
 
   Map<String, Object> toJson() => {
@@ -144,6 +160,10 @@ class TextOverlayItem {
     'colorValue': colorValue,
     'fontSize': fontSize,
     'isSubtitle': isSubtitle,
+    'fontFamily': fontFamily,
+    'animation': animation,
+    'offsetX': offsetX,
+    'offsetY': offsetY,
   };
 
   factory TextOverlayItem.fromJson(Map<String, dynamic> json) => TextOverlayItem(
@@ -152,8 +172,12 @@ class TextOverlayItem {
     startMs: json['startMs'] as int,
     endMs: json['endMs'] as int,
     colorValue: json['colorValue'] as int? ?? 0xFFFFFFFF,
-    fontSize: (json['fontSize'] as num?)?.toDouble() ?? 24,
+    fontSize: (json['fontSize'] as num?)?.toDouble() ?? 22,
     isSubtitle: json['isSubtitle'] as bool? ?? false,
+    fontFamily: json['fontFamily'] as String? ?? 'Обычный',
+    animation: json['animation'] as String? ?? 'Появление',
+    offsetX: (json['offsetX'] as num?)?.toDouble() ?? 0.0,
+    offsetY: (json['offsetY'] as num?)?.toDouble() ?? 0.0,
   );
 }
 

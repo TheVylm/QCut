@@ -3,6 +3,10 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:animated_text_kit/animated_text_kit.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+import 'package:flutter_shaders/flutter_shaders.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
@@ -63,6 +67,7 @@ class _EditorPageState extends State<EditorPage> {
   double _gestureBaseScale = 1.0;
   Offset _gestureFocalStart = Offset.zero;
   double _reorderAccumDx = 0.0;
+  ui.FragmentProgram? _fxProgram;
 
   TimelineClip? get _selectedClip {
     for (final clip in _project.clips) {
@@ -89,7 +94,17 @@ class _EditorPageState extends State<EditorPage> {
     super.initState();
     _activePanel = widget.initialTool;
     _selected = _project.clips.firstOrNull?.id;
+    unawaited(_loadShader());
     if (_project.clips.isNotEmpty) unawaited(_seek(0));
+  }
+
+  Future<void> _loadShader() async {
+    try {
+      final program = await ui.FragmentProgram.fromAsset('shaders/fx.frag');
+      if (mounted) setState(() => _fxProgram = program);
+    } catch (_) {
+      // В тестовом окружении шейдеры могут отсутствовать; используется fallback.
+    }
   }
 
   @override
@@ -376,48 +391,98 @@ class _EditorPageState extends State<EditorPage> {
 
   Future<void> _addTextDialog() async {
     final controller = TextEditingController();
-    var selectedColor = 0xFFFFFFFF;
-    final colors = [0xFFFFFFFF, 0xFFFACC15, 0xFFA78BFA, 0xFFFB7185, 0xFF38BDF8];
+    var selectedColor = const Color(0xFFFFFFFF);
+    var selectedFont = 'Обычный';
+    var selectedAnim = 'Появление';
+    final fonts = ['Обычный', 'Жирный', 'Моно', 'Заглавный'];
+    final anims = ['Нет', 'Появление', 'Печатная машинка', 'Неон', 'Волна'];
+
     final result = await showDialog<TextOverlayItem>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setModal) => AlertDialog(
           backgroundColor: QCut.surface,
           title: const Text('Добавить текст'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Введите текст титра...',
-                  border: OutlineInputBorder(),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Введите текст титра...',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  for (final c in colors)
-                    GestureDetector(
-                      onTap: () => setModal(() => selectedColor = c),
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: Color(c),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: selectedColor == c ? QCut.accent : QCut.line,
-                            width: selectedColor == c ? 3 : 1,
-                          ),
+                const SizedBox(height: 12),
+                const Text('Шрифт', style: TextStyle(color: QCut.dim, fontSize: 12)),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final f in fonts)
+                      ChoiceChip(
+                        label: Text(f, style: const TextStyle(fontSize: 12)),
+                        selected: selectedFont == f,
+                        onSelected: (_) => setModal(() => selectedFont = f),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Анимация', style: TextStyle(color: QCut.dim, fontSize: 12)),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final a in anims)
+                      ChoiceChip(
+                        label: Text(a, style: const TextStyle(fontSize: 12)),
+                        selected: selectedAnim == a,
+                        onSelected: (_) => setModal(() => selectedAnim = a),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Цвет', style: TextStyle(color: QCut.dim, fontSize: 12)),
+                const SizedBox(height: 6),
+                BlockPicker(
+                  pickerColor: selectedColor,
+                  availableColors: const [
+                    Colors.white,
+                    Color(0xFFFACC15),
+                    Color(0xFFA78BFA),
+                    Color(0xFFFB7185),
+                    Color(0xFF38BDF8),
+                    Color(0xFF34D399),
+                    Color(0xFFF97316),
+                    Colors.black,
+                  ],
+                  layoutBuilder: (ctx, colors, child) => Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [for (final c in colors) child(c)],
+                  ),
+                  itemBuilder: (c, isCurrent, changeColor) => GestureDetector(
+                    onTap: changeColor,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isCurrent ? QCut.accent : QCut.line,
+                          width: isCurrent ? 3 : 1,
                         ),
                       ),
                     ),
-                ],
-              ),
-            ],
+                  ),
+                  onColorChanged: (c) => setModal(() => selectedColor = c),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -440,7 +505,9 @@ class _EditorPageState extends State<EditorPage> {
                     text: txt,
                     startMs: start,
                     endMs: math.max(start + 1000, end),
-                    colorValue: selectedColor,
+                    colorValue: selectedColor.toARGB32(),
+                    fontFamily: selectedFont,
+                    animation: selectedAnim,
                   ),
                 );
               },
@@ -925,7 +992,7 @@ class _EditorPageState extends State<EditorPage> {
 
   Widget _buildEffectsPanel() {
     final tabs = ['Ввод', 'Вывод', 'Комбо'];
-    final items = ['Нет', 'Затемнение', 'Свечение', 'Размытие', 'Раскачивание', 'Ретро VHS'];
+    final items = ['Нет', 'Затемнение', 'Свечение', 'Глитч', 'Размытие', 'Раскачивание', 'Ретро VHS'];
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1225,25 +1292,76 @@ class _EditorPageState extends State<EditorPage> {
           ),
           child: content,
         );
-      } else if (_project.effect == 'Свечение') {
-        content = ColorFiltered(
-          colorFilter: ColorFilter.mode(
-            QCut.accent.withValues(alpha: 0.2),
-            BlendMode.screen,
-          ),
-          child: content,
-        );
       } else if (_project.effect == 'Раскачивание') {
         final angle = math.sin(_playhead * 0.012) * 0.035;
         content = Transform.rotate(angle: angle, child: content);
-      } else if (_project.effect == 'Ретро VHS') {
-        content = ColorFiltered(
-          colorFilter: ColorFilter.mode(
-            const Color(0xFF9333EA).withValues(alpha: 0.16),
-            BlendMode.colorDodge,
-          ),
-          child: content,
-        );
+      } else if (_project.effect == 'Глитч' ||
+          _project.effect == 'Ретро VHS' ||
+          _project.effect == 'Свечение') {
+        final program = _fxProgram;
+        final mode = _project.effect == 'Глитч'
+            ? 1.0
+            : _project.effect == 'Ретро VHS'
+            ? 2.0
+            : 3.0;
+        if (program != null) {
+          content = AnimatedSampler(
+            (ui.Image image, Size size, Canvas canvas) {
+              final shader = program.fragmentShader()
+                ..setFloat(0, size.width)
+                ..setFloat(1, size.height)
+                ..setFloat(2, _playhead / 1000.0)
+                ..setFloat(3, mode)
+                ..setImageSampler(0, image);
+              canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+            },
+            child: content,
+          );
+        } else {
+          content = ColorFiltered(
+            colorFilter: ColorFilter.mode(
+              (_project.effect == 'Свечение'
+                      ? QCut.accent
+                      : const Color(0xFF9333EA))
+                  .withValues(alpha: 0.18),
+              BlendMode.screen,
+            ),
+            child: content,
+          );
+        }
+      }
+
+      // Живой переход на стыке клипов (в пределах transitionDuration)
+      if (_project.transition != 'Нет' && _project.clips.length > 1 && index >= 0) {
+        final transMs = (_project.transitionDuration * 1000).round();
+        final clipStart = _startOf(index);
+        final clipEnd = clipStart + clip.durationMs;
+        double? t;
+        if (index > 0 && _playhead - clipStart < transMs) {
+          t = ((_playhead - clipStart) / math.max(1, transMs)).clamp(0.0, 1.0);
+        } else if (index + 1 < _project.clips.length && clipEnd - _playhead < transMs) {
+          t = ((clipEnd - _playhead) / math.max(1, transMs)).clamp(0.0, 1.0);
+        }
+        if (t != null) {
+          if (_project.transition == 'Зум') {
+            content = Transform.scale(scale: 0.85 + 0.15 * t, child: content);
+          } else if (_project.transition == 'Сдвиг') {
+            content = Transform.translate(
+              offset: Offset((1 - t) * 40, 0),
+              child: content,
+            );
+          } else if (_project.transition == 'Размытие') {
+            content = ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(
+                sigmaX: (1 - t) * 6,
+                sigmaY: (1 - t) * 6,
+              ),
+              child: content,
+            );
+          } else {
+            content = Opacity(opacity: t.clamp(0.15, 1.0), child: content);
+          }
+        }
       }
 
       // Применяем маску, если выбрана
@@ -1332,36 +1450,38 @@ class _EditorPageState extends State<EditorPage> {
                             )
                           else
                             content,
-                          if (activeTexts.isNotEmpty)
+                          for (final t in activeTexts)
                             Positioned(
-                              left: 12,
-                              right: 12,
-                              bottom: 18,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  for (final t in activeTexts)
-                                    Container(
-                                      margin: const EdgeInsets.only(top: 4),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(alpha: 0.55),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        t.text,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: Color(t.colorValue),
-                                          fontSize: t.isSubtitle ? 14 : 18,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
+                              left: 16 + t.offsetX,
+                              right: 16 - t.offsetX,
+                              bottom: 20 - t.offsetY,
+                              child: GestureDetector(
+                                onPanUpdate: (d) {
+                                  final idx = _project.texts.indexOf(t);
+                                  if (idx < 0) return;
+                                  final list = _project.texts.toList()
+                                    ..[idx] = t.copyWith(
+                                      offsetX: t.offsetX + d.delta.dx,
+                                      offsetY: t.offsetY + d.delta.dy,
+                                    );
+                                  _update(
+                                    _project.copyWith(texts: list),
+                                    history: false,
+                                  );
+                                },
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
                                     ),
-                                ],
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.55),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: _buildAnimatedOverlayText(t),
+                                  ),
+                                ),
                               ),
                             ),
                         ],
@@ -1881,6 +2001,56 @@ class _EditorPageState extends State<EditorPage> {
         ],
       ),
     );
+  }
+
+  Widget _buildAnimatedOverlayText(TextOverlayItem t) {
+    final displayText = t.fontFamily == 'Заглавный' ? t.text.toUpperCase() : t.text;
+    final style = TextStyle(
+      color: Color(t.colorValue),
+      fontSize: t.isSubtitle ? 14 : t.fontSize,
+      fontWeight: t.fontFamily == 'Жирный' ? FontWeight.w900 : FontWeight.w700,
+      fontFamily: t.fontFamily == 'Моно' ? 'monospace' : null,
+      shadows: t.animation == 'Неон'
+          ? [
+              Shadow(color: QCut.accent, blurRadius: 12),
+              Shadow(color: Color(t.colorValue), blurRadius: 6),
+            ]
+          : null,
+    );
+
+    if (t.animation == 'Печатная машинка') {
+      return DefaultTextStyle(
+        style: style,
+        child: AnimatedTextKit(
+          key: ValueKey('tw-${t.id}-${t.text}'),
+          isRepeatingAnimation: false,
+          animatedTexts: [
+            TypewriterAnimatedText(
+              displayText,
+              speed: const Duration(milliseconds: 55),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      );
+    }
+    if (t.animation == 'Волна') {
+      return DefaultTextStyle(
+        style: style,
+        child: AnimatedTextKit(
+          key: ValueKey('wave-${t.id}-${t.text}'),
+          repeatForever: true,
+          animatedTexts: [
+            WavyAnimatedText(displayText, textAlign: TextAlign.center),
+          ],
+        ),
+      );
+    }
+    final widgetText = Text(displayText, textAlign: TextAlign.center, style: style);
+    if (t.animation == 'Появление') {
+      return widgetText.animate().fadeIn(duration: 300.ms).scale(begin: const Offset(0.9, 0.9));
+    }
+    return widgetText;
   }
 }
 
