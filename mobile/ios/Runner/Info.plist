@@ -28,6 +28,10 @@
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>QCut открывает фото и видео, которые вы выбираете для монтажа.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>QCut сохраняет готовые смонтированные видео в вашу медиатеку.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>QCut распознаёт речь из видео на устройстве для создания автосубтитров и очистки пауз.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

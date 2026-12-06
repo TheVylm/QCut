@@ -272,6 +272,8 @@ class Project {
     this.transition = 'Растворение',
     this.transitionDuration = 0.5,
     this.mask = 'Нет',
+    this.musicFile,
+    this.musicName,
     this.resolution = '1080p',
     this.codec = 'H.264',
     this.bitrate = 12,
@@ -287,6 +289,8 @@ class Project {
   final String transition;
   final double transitionDuration;
   final String mask;
+  final String? musicFile;
+  final String? musicName;
   final String resolution;
   final String codec;
   final int bitrate;
@@ -302,6 +306,9 @@ class Project {
     String? transition,
     double? transitionDuration,
     String? mask,
+    String? musicFile,
+    String? musicName,
+    bool clearMusic = false,
     String? resolution,
     String? codec,
     int? bitrate,
@@ -316,12 +323,14 @@ class Project {
     transition: transition ?? this.transition,
     transitionDuration: transitionDuration ?? this.transitionDuration,
     mask: mask ?? this.mask,
+    musicFile: clearMusic ? null : (musicFile ?? this.musicFile),
+    musicName: clearMusic ? null : (musicName ?? this.musicName),
     resolution: resolution ?? this.resolution,
     codec: codec ?? this.codec,
     bitrate: bitrate ?? this.bitrate,
   );
 
-  Map<String, Object> toJson() => {
+  Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
     'format': format.name,
@@ -332,6 +341,8 @@ class Project {
     'transition': transition,
     'transitionDuration': transitionDuration,
     'mask': mask,
+    'musicFile': musicFile,
+    'musicName': musicName,
     'resolution': resolution,
     'codec': codec,
     'bitrate': bitrate,
@@ -356,6 +367,8 @@ class Project {
     transitionDuration:
         (json['transitionDuration'] as num?)?.toDouble() ?? 0.5,
     mask: json['mask'] as String? ?? 'Нет',
+    musicFile: json['musicFile'] as String?,
+    musicName: json['musicName'] as String?,
     resolution: json['resolution'] as String? ?? '1080p',
     codec: json['codec'] as String? ?? 'H.264',
     bitrate: json['bitrate'] as int? ?? 12,

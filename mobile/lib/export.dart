@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'projects.dart';
 import 'theme.dart';
 
 class ExportPage extends StatefulWidget {
-  const ExportPage({super.key, required this.project});
+  const ExportPage({super.key, required this.project, this.storage});
   final Project project;
+  final Projects? storage;
 
   @override
   State<ExportPage> createState() => _ExportPageState();
@@ -225,16 +228,26 @@ class _ExportPageState extends State<ExportPage> {
             const SizedBox(height: 20),
             GradientButton(
               icon: Icons.download_rounded,
-              label: 'Экспортировать',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => ExportDemoPage(
-                    projectName: _settings.name,
-                    resolution: _settings.resolution,
-                    estimateMb: estimate,
+              label: 'Экспортировать в MP4',
+              onPressed: () {
+                if (_settings.clips.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Добавьте хотя бы один клип для экспорта.'),
+                    ),
+                  );
+                  return;
+                }
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ExportDemoPage(
+                      project: _settings,
+                      storage: widget.storage,
+                      estimateMb: estimate,
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ],
         ),
@@ -286,149 +299,239 @@ class _SegmentBtn extends StatelessWidget {
 class ExportDemoPage extends StatefulWidget {
   const ExportDemoPage({
     super.key,
-    this.projectName = 'Мой монтаж',
-    this.resolution = '1080p',
+    this.project,
+    this.storage,
     this.estimateMb = 72,
   });
 
-  final String projectName;
-  final String resolution;
+  final Project? project;
+  final Projects? storage;
   final double estimateMb;
 
   @override
   State<ExportDemoPage> createState() => _ExportDemoPageState();
 }
 
-class _ExportDemoPageState extends State<ExportDemoPage>
-    with TickerProviderStateMixin {
-  late final AnimationController _rotation = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 8),
-  )..repeat();
-  late final AnimationController _demo =
-      AnimationController(vsync: this, duration: const Duration(seconds: 4))
-        ..addStatusListener((status) {
-          if (status == AnimationStatus.completed) {
-            _rotation.stop();
-          }
-        })
-        ..forward();
+class _ExportDemoPageState extends State<ExportDemoPage> {
+  static const _channel = MethodChannel('com.qcut.studio/export');
+  Timer? _pollTimer;
+  String _state = 'running'; // running, saving, done, error
+  int _progress = 0;
+  String? _error;
+  String? _savedUri;
 
   @override
-  void dispose() {
-    _demo.dispose();
-    _rotation.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    unawaited(_start());
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Рендеринг')),
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: AnimatedBuilder(
-            animation: Listenable.merge([_rotation, _demo]),
-            builder: (context, _) {
-              final percent = (_demo.value * 100).round();
-              final done = percent == 100;
-              if (done) {
-                return _ExportDoneContent(
-                  projectName: widget.projectName,
-                  resolution: widget.resolution,
-                  estimateMb: widget.estimateMb,
-                );
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox.square(
-                    dimension: 196,
-                    child: CustomPaint(
-                      painter: _ProgressRing(
-                        _rotation.value * math.pi * 2,
-                        _demo.value,
-                      ),
-                      child: Center(
-                        child: Text(
-                          '$percent%',
-                          style: const TextStyle(
-                            fontSize: 34,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Рендеринг...',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Осталось ~${math.max(1, ((1 - _demo.value) * 12).round())} секунд',
-                    style: const TextStyle(color: QCut.dim, fontSize: 13),
-                  ),
-                  const SizedBox(height: 20),
-                  QCard(
-                    child: Column(
-                      children: [
-                        _StepRow(
-                          Icons.check,
-                          'Подготовка проекта',
-                          trailing: const Icon(Icons.check, color: QCut.success, size: 18),
-                        ),
-                        const SizedBox(height: 10),
-                        _StepRow(
-                          Icons.schedule,
-                          'Рендер видео',
-                          trailing: Text('$percent%', style: QCut.mono),
-                        ),
-                        const SizedBox(height: 10),
-                        const _StepRow(
-                          Icons.save_alt,
-                          'Сохранение файла',
-                          trailing: Text('—', style: QCut.mono),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  QCard(
-                    onTap: () => Navigator.pop(context),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.bolt, color: QCut.accentSoft),
-                        SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Экспорт в фоне',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              Text(
-                                'Можно продолжать работу в приложении',
-                                style: TextStyle(color: QCut.dim, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Icon(Icons.chevron_right, color: QCut.dim),
-                      ],
-                    ),
-                  ),
-                ],
-              );
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    final project = widget.project;
+    final storage = widget.storage;
+    if (project == null || storage == null || project.clips.isEmpty) {
+      setState(() {
+        _state = 'error';
+        _error = 'Нет клипов или хранилища для экспорта.';
+      });
+      return;
+    }
+
+    try {
+      await _channel.invokeMethod('startExport', {
+        'name': project.name,
+        'resolution': project.resolution,
+        'ratio': project.format.ratio,
+        'codec': project.codec,
+        'bitrate': project.bitrate,
+        'musicPath': project.musicFile != null
+            ? storage.media(project.musicFile!).path
+            : null,
+        'color': project.color.toJson(),
+        'texts': project.texts.map((t) => t.toJson()).toList(),
+        'clips': [
+          for (final c in project.clips)
+            {
+              'path': storage.media(c.file).path,
+              'isImage': c.isImage,
+              'inMs': c.inMs,
+              'outMs': c.outMs,
+              'speed': c.speed,
+              'volume': c.volume,
             },
+        ],
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _state = 'error';
+          _error = 'Не удалось запустить рендер: $e';
+        });
+      }
+      return;
+    }
+
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 160), (timer) async {
+      try {
+        final res = await _channel.invokeMapMethod<String, dynamic>('getProgress');
+        if (!mounted || res == null) return;
+        final state = res['state'] as String? ?? 'running';
+        final progress = (res['progress'] as num?)?.toInt() ?? 0;
+        final err = res['error'] as String?;
+        final uri = res['uri'] as String?;
+        setState(() {
+          _state = state;
+          _progress = progress;
+          _error = err;
+          _savedUri = uri;
+        });
+        if (state == 'done' || state == 'error') {
+          timer.cancel();
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _cancelAndClose() async {
+    _pollTimer?.cancel();
+    if (_state == 'running' || _state == 'saving') {
+      try {
+        await _channel.invokeMethod('cancelExport');
+      } catch (_) {}
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _share() async {
+    if (_savedUri == null) return;
+    try {
+      await _channel.invokeMethod('shareUri', {'uri': _savedUri});
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final projectName = widget.project?.name ?? 'Мой монтаж';
+    final resolution = widget.project?.resolution ?? '1080p';
+    final done = _state == 'done';
+    final failed = _state == 'error';
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.close),
+          onPressed: _cancelAndClose,
+        ),
+        title: Text(done ? 'Готово!' : failed ? 'Ошибка экспорта' : 'Рендеринг'),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: done
+                ? _ExportDoneContent(
+                    projectName: projectName,
+                    resolution: resolution,
+                    estimateMb: widget.estimateMb,
+                    onShare: _share,
+                    onClose: () => Navigator.pop(context),
+                  )
+                : failed
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.error_outline, color: Colors.redAccent, size: 56),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Не удалось экспортировать видео',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _error ?? 'Неизвестная ошибка кодировщика.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: QCut.dim, fontSize: 13),
+                      ),
+                      const SizedBox(height: 18),
+                      GradientButton(
+                        label: 'Вернуться в настройки',
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox.square(
+                        dimension: 196,
+                        child: CustomPaint(
+                          painter: _ProgressRing(_progress / 100.0),
+                          child: Center(
+                            child: Text(
+                              '$_progress%',
+                              style: const TextStyle(
+                                fontSize: 34,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        _state == 'saving'
+                            ? 'Сохранение в галерею...'
+                            : 'Рендеринг MP4...',
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      QCard(
+                        child: Column(
+                          children: [
+                            const _StepRow(
+                              Icons.check,
+                              'Подготовка проекта',
+                              trailing: Icon(Icons.check, color: QCut.success, size: 18),
+                            ),
+                            const SizedBox(height: 10),
+                            _StepRow(
+                              Icons.schedule,
+                              'Аппаратный рендер (Media3 / AVFoundation)',
+                              trailing: Text('$_progress%', style: QCut.mono),
+                            ),
+                            const SizedBox(height: 10),
+                            _StepRow(
+                              Icons.save_alt,
+                              'Сохранение в галерею',
+                              trailing: Text(
+                                _state == 'saving' ? 'Сохраняю...' : 'Ожидание',
+                                style: QCut.mono,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextButton(
+                        onPressed: _cancelAndClose,
+                        child: const Text('Отменить экспорт'),
+                      ),
+                    ],
+                  ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _StepRow extends StatelessWidget {
@@ -453,11 +556,15 @@ class _ExportDoneContent extends StatelessWidget {
     required this.projectName,
     required this.resolution,
     required this.estimateMb,
+    required this.onShare,
+    required this.onClose,
   });
 
   final String projectName;
   final String resolution;
   final double estimateMb;
+  final VoidCallback onShare;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -486,7 +593,8 @@ class _ExportDoneContent extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Видео успешно сохранено (демо-предпросмотр).',
+          'Видео сохранено в вашу галерею (Movies/QCut).',
+          textAlign: TextAlign.center,
           style: TextStyle(color: QCut.dim, fontSize: 13),
         ),
         const SizedBox(height: 16),
@@ -516,7 +624,7 @@ class _ExportDoneContent extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '$resolution · ~${estimateMb.toStringAsFixed(0)} МБ',
+                      '$resolution · ~${estimateMb.toStringAsFixed(0)} МБ · MP4',
                       style: QCut.mono,
                     ),
                   ],
@@ -528,16 +636,16 @@ class _ExportDoneContent extends StatelessWidget {
         const SizedBox(height: 16),
         GradientButton(
           icon: Icons.share_outlined,
-          label: 'Поделиться',
-          onPressed: () => Navigator.pop(context),
+          label: 'Поделиться видео',
+          onPressed: onShare,
         ),
         const SizedBox(height: 10),
         SizedBox(
           width: double.infinity,
           child: OutlinedButton.icon(
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.save_alt),
-            label: const Text('Сохранить в галерею'),
+            onPressed: onClose,
+            icon: const Icon(Icons.check_circle_outline),
+            label: const Text('Вернуться в редактор'),
           ),
         ),
       ],
@@ -546,8 +654,7 @@ class _ExportDoneContent extends StatelessWidget {
 }
 
 class _ProgressRing extends CustomPainter {
-  _ProgressRing(this.angle, this.progress);
-  final double angle;
+  _ProgressRing(this.progress);
   final double progress;
 
   @override
@@ -589,5 +696,5 @@ class _ProgressRing extends CustomPainter {
 
   @override
   bool shouldRepaint(_ProgressRing oldDelegate) =>
-      oldDelegate.angle != angle || oldDelegate.progress != progress;
+      oldDelegate.progress != progress;
 }

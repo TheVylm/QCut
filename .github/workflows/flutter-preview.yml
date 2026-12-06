@@ -43,6 +43,19 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
+      - name: Bundle offline Vosk speech models into Android assets
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets/models "$RUNNER_TEMP/vosk"
+          curl -fsSL "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip" -o "$RUNNER_TEMP/vosk/ru.zip"
+          unzip -q "$RUNNER_TEMP/vosk/ru.zip" -d "$RUNNER_TEMP/vosk"
+          mv "$RUNNER_TEMP/vosk/vosk-model-small-ru-0.22" android/app/src/main/assets/models/ru
+          (cd android/app/src/main/assets/models/ru && find . -type f | sed 's|^\./||' > manifest.txt)
+
+          curl -fsSL "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip" -o "$RUNNER_TEMP/vosk/en.zip"
+          unzip -q "$RUNNER_TEMP/vosk/en.zip" -d "$RUNNER_TEMP/vosk"
+          mv "$RUNNER_TEMP/vosk/vosk-model-small-en-us-0.15" android/app/src/main/assets/models/en
+          (cd android/app/src/main/assets/models/en && find . -type f | sed 's|^\./||' > manifest.txt)
       - name: Build signed Android preview
         env:
           QCUT_SIGNING_KEY_B64: ${{ secrets.QCUT_SIGNING_KEY_B64 }}
@@ -82,8 +95,8 @@ jobs:
         run: |
           version="${RELEASE_TAG#flutter-v}"
           gh release create "$RELEASE_TAG" "QCut-Flutter-v$version.apk" "QCut-Flutter-v$version.apk.sha256" \
-            --verify-tag --title "QCut Flutter $version" --prerelease --generate-notes \
-            --notes "Предпросмотр Flutter для Android. Устанавливается рядом с нативной QCut. Экспорт и очистка речи доступны как демонстрации интерфейса."
+            --verify-tag --title "QCut $version" --generate-notes \
+            --notes "QCut $version со встроенным оффлайн-распознаванием речи Vosk (RU/EN), аппаратным экспортом MP4 (Media3) и сборкой для iOS."
 
   ios:
     needs: android

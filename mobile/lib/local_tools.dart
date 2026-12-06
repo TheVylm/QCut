@@ -23,6 +23,56 @@ class _AudioAnalysis {
 
   static const _channel = MethodChannel('com.qcut.studio/audio');
 
+  static Future<({bool hasAudio, List<({String word, int startMs, int endMs})> words, String? error})>
+      recognizeSpeech(
+    Project? project,
+    Projects? storage, {
+    required String lang,
+  }) async {
+    if (project == null || storage == null || project.clips.isEmpty) {
+      return (hasAudio: false, words: const <({String word, int startMs, int endMs})>[], error: 'Добавьте видео в проект');
+    }
+    final allWords = <({String word, int startMs, int endMs})>[];
+    var anyAudio = false;
+    var offsetMs = 0;
+
+    for (final clip in project.clips) {
+      if (!clip.isImage) {
+        try {
+          final path = storage.media(clip.file).path;
+          final res = await _channel.invokeMapMethod<String, dynamic>(
+            'recognizeSpeech',
+            {
+              'path': path,
+              'lang': lang,
+              'inMs': clip.inMs,
+              'outMs': clip.outMs,
+            },
+          );
+          if (res != null) {
+            final hasAudio = res['hasAudio'] as bool? ?? false;
+            if (hasAudio) anyAudio = true;
+            final list = res['words'] as List? ?? const [];
+            for (final item in list) {
+              final m = Map<String, dynamic>.from(item as Map);
+              final w = (m['word'] as String? ?? '').trim();
+              if (w.isEmpty) continue;
+              final rawS = (m['startMs'] as num).toInt();
+              final rawE = (m['endMs'] as num).toInt();
+              final tlS = offsetMs + (rawS / clip.speed).round();
+              final tlE = offsetMs + (rawE / clip.speed).round();
+              allWords.add((word: w, startMs: tlS, endMs: math.max(tlS + 100, tlE)));
+            }
+          }
+        } catch (e) {
+          return (hasAudio: false, words: const <({String word, int startMs, int endMs})>[], error: '$e');
+        }
+      }
+      offsetMs += clip.durationMs;
+    }
+    return (hasAudio: anyAudio, words: allWords, error: null);
+  }
+
   static Future<_AudioAnalysis?> analyze(
     Project? project,
     Projects? storage, {
@@ -544,18 +594,38 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
       minPauseMs: _minPause,
     );
     if (!mounted || res == null || !res.hasAudio) return;
-    setState(() {
-      _realWaveform = res.waveform;
-      _realCuts = [
-        for (final (s, e) in res.pauses)
-          _SampleCut(
-            s,
-            e,
-            'Пауза ${((e - s) / 1000).toStringAsFixed(1)} с',
-            CutKind.pause,
-          ),
-      ];
-    });
+    final foundCuts = <_SampleCut>[
+      for (final (s, e) in res.pauses)
+        _SampleCut(
+          s,
+          e,
+          'Пауза ${((e - s) / 1000).toStringAsFixed(1)} с',
+          CutKind.pause,
+        ),
+    ];
+
+    final speech = await _AudioAnalysis.recognizeSpeech(
+      widget.project,
+      widget.storage,
+      lang: 'ru',
+    );
+    if (mounted) {
+      const hesitations = {'ээ', 'эээ', 'эм', 'мм', 'ммм', 'аа', 'ааа', 'um', 'uh'};
+      const fillers = {'ну', 'короче', 'типа', 'значит', 'вот', 'блин', 'как', 'like', 'so'};
+      for (final w in speech.words) {
+        final low = w.word.toLowerCase();
+        if (hesitations.contains(low)) {
+          foundCuts.add(_SampleCut(w.startMs, w.endMs, '«${w.word}»', CutKind.hesitation));
+        } else if (fillers.contains(low)) {
+          foundCuts.add(_SampleCut(w.startMs, w.endMs, '«${w.word}»', CutKind.filler));
+        }
+      }
+      foundCuts.sort((a, b) => a.start.compareTo(b.start));
+      setState(() {
+        _realWaveform = res.waveform;
+        _realCuts = foundCuts;
+      });
+    }
   }
 
   int get _totalDurationMs =>
@@ -609,15 +679,40 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
     if (project != null &&
         widget.onApplyProject != null &&
         project.clips.isNotEmpty) {
-      // Реально укорачиваем клип(ы) пропорционально удалённым паузам
-      final first = project.clips.first;
-      final cutAmount = math.min(savedMs, math.max(0, first.durationMs - 500));
-      if (cutAmount > 0) {
-        final updatedFirst = first.copyWith(
-          outMs: math.max(first.inMs + 400, first.outMs - cutAmount),
-        );
-        final updatedClips = [updatedFirst, ...project.clips.skip(1)];
-        widget.onApplyProject!(project.copyWith(clips: updatedClips));
+      final sortedCuts = selected.toList()..sort((a, b) => a.start.compareTo(b.start));
+      final nextClips = <TimelineClip>[];
+      var clipStartTl = 0;
+      for (final clip in project.clips) {
+        final clipEndTl = clipStartTl + clip.durationMs;
+        var cursorSrc = clip.inMs;
+        for (final cut in sortedCuts) {
+          if (cut.end <= clipStartTl || cut.start >= clipEndTl) continue;
+          final relStartSrc = clip.inMs + ((math.max(cut.start, clipStartTl) - clipStartTl) * clip.speed).round();
+          final relEndSrc = clip.inMs + ((math.min(cut.end, clipEndTl) - clipStartTl) * clip.speed).round();
+          if (relStartSrc - cursorSrc >= 250) {
+            nextClips.add(
+              clip.copyWith(
+                id: '${clip.id}-${nextClips.length}',
+                inMs: cursorSrc,
+                outMs: relStartSrc,
+              ),
+            );
+          }
+          cursorSrc = math.max(cursorSrc, relEndSrc);
+        }
+        if (clip.outMs - cursorSrc >= 250) {
+          nextClips.add(
+            clip.copyWith(
+              id: '${clip.id}-${nextClips.length}',
+              inMs: cursorSrc,
+              outMs: clip.outMs,
+            ),
+          );
+        }
+        clipStartTl = clipEndTl;
+      }
+      if (nextClips.isNotEmpty) {
+        widget.onApplyProject!(project.copyWith(clips: nextClips));
       }
     }
 
@@ -1154,6 +1249,7 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
   bool _analyzing = false;
   bool _analyzed = false;
   bool _noAudio = false;
+  String? _errorMsg;
   final List<({int startMs, int endMs, TextEditingController controller})> _segments = [];
 
   @override
@@ -1168,11 +1264,13 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
     setState(() {
       _analyzing = true;
       _noAudio = false;
+      _errorMsg = null;
     });
-    final res = await _AudioAnalysis.analyze(
+    final langCode = _lang == 'English' ? 'en' : 'ru';
+    final res = await _AudioAnalysis.recognizeSpeech(
       widget.project,
       widget.storage,
-      minPauseMs: 400,
+      lang: langCode,
     );
     if (!mounted) return;
 
@@ -1181,21 +1279,50 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
     }
     _segments.clear();
 
-    if (res == null || !res.hasAudio || res.speechSegments.isEmpty) {
+    if (res.error != null) {
       setState(() {
         _analyzing = false;
         _analyzed = true;
         _noAudio = true;
+        _errorMsg = res.error;
       });
       return;
     }
 
-    for (var i = 0; i < res.speechSegments.length; i++) {
-      final (s, e) = res.speechSegments[i];
+    if (!res.hasAudio || res.words.isEmpty) {
+      setState(() {
+        _analyzing = false;
+        _analyzed = true;
+        _noAudio = true;
+        _errorMsg = res.hasAudio
+            ? 'Речь не распознана (возможно, в видео только музыка или шум). Вы можете добавить субтитры вручную.'
+            : 'В выбранном видео нет звуковой дорожки.';
+      });
+      return;
+    }
+
+    var buf = <String>[];
+    var segStart = res.words.first.startMs;
+    var segEnd = res.words.first.endMs;
+    for (final w in res.words) {
+      final gap = w.startMs - segEnd;
+      if (buf.isNotEmpty && (buf.length >= 6 || gap > 550)) {
+        _segments.add((
+          startMs: segStart,
+          endMs: segEnd,
+          controller: TextEditingController(text: buf.join(' ')),
+        ));
+        buf = [];
+        segStart = w.startMs;
+      }
+      buf.add(w.word);
+      segEnd = w.endMs;
+    }
+    if (buf.isNotEmpty) {
       _segments.add((
-        startMs: s,
-        endMs: e,
-        controller: TextEditingController(text: 'Речь ${i + 1} (${formatTime(s)}–${formatTime(e)})'),
+        startMs: segStart,
+        endMs: segEnd,
+        controller: TextEditingController(text: buf.join(' ')),
       ));
     }
 
@@ -1256,7 +1383,7 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
             Wrap(
               spacing: 8,
               children: [
-                for (final lang in ['Русский', 'English', 'Авто'])
+                for (final lang in ['Русский', 'English'])
                   ChoiceChip(
                     label: Text(lang),
                     selected: _lang == lang,
@@ -1266,10 +1393,10 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
             ),
             const SizedBox(height: 16),
             GradientButton(
-              icon: _analyzing ? Icons.hourglass_top : Icons.graphic_eq,
+              icon: _analyzing ? Icons.hourglass_top : Icons.closed_caption,
               label: _analyzing
-                  ? 'Анализ аудиодорожки видео...'
-                  : 'Найти речь в видео',
+                  ? 'Распознавание речи (Vosk офлайн)...'
+                  : 'Распознать речь и создать субтитры',
               onPressed: _analyzing ? null : _runRecognition,
             ),
             if (_analyzed && _noAudio) ...[
@@ -1279,9 +1406,10 @@ class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'В выбранном видео не найдено речевых фрагментов или звуковой дорожки.',
-                      style: TextStyle(color: QCut.dim, fontSize: 13),
+                    Text(
+                      _errorMsg ??
+                          'В выбранном видео не найдено речи или звуковой дорожки.',
+                      style: const TextStyle(color: QCut.dim, fontSize: 13),
                     ),
                     const SizedBox(height: 10),
                     OutlinedButton.icon(

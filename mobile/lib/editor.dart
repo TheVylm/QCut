@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:animated_text_kit/animated_text_kit.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_shaders/flutter_shaders.dart';
@@ -69,6 +70,10 @@ class _EditorPageState extends State<EditorPage> {
   double _reorderAccumDx = 0.0;
   ui.FragmentProgram? _fxProgram;
 
+  static const _audioChannel = MethodChannel('com.qcut.studio/audio');
+  final Map<String, List<String>> _clipThumbs = {};
+  List<double>? _realAudioWave;
+
   TimelineClip? get _selectedClip {
     for (final clip in _project.clips) {
       if (clip.id == _selected) return clip;
@@ -95,7 +100,46 @@ class _EditorPageState extends State<EditorPage> {
     _activePanel = widget.initialTool;
     _selected = _project.clips.firstOrNull?.id;
     unawaited(_loadShader());
+    unawaited(_loadMediaVisuals());
     if (_project.clips.isNotEmpty) unawaited(_seek(0));
+  }
+
+  Future<void> _loadMediaVisuals() async {
+    for (final clip in _project.clips) {
+      if (clip.isImage || _clipThumbs.containsKey(clip.id)) continue;
+      try {
+        final path = widget.storage.media(clip.file).path;
+        final res = await _audioChannel.invokeListMethod<String>(
+          'extractThumbnails',
+          {'path': path, 'inMs': clip.inMs, 'outMs': clip.outMs, 'count': 5},
+        );
+        if (mounted && res != null && res.isNotEmpty) {
+          setState(() => _clipThumbs[clip.id] = res);
+        }
+      } catch (_) {}
+    }
+
+    final firstVideo = _project.clips.where((c) => !c.isImage).firstOrNull;
+    if (firstVideo != null && _realAudioWave == null) {
+      try {
+        final path = widget.storage.media(firstVideo.file).path;
+        final res = await _audioChannel.invokeMapMethod<String, dynamic>(
+          'analyzeAudio',
+          {
+            'path': path,
+            'inMs': firstVideo.inMs,
+            'outMs': firstVideo.outMs,
+            'minPauseMs': 600,
+          },
+        );
+        final wave = (res?['waveform'] as List?)
+            ?.map((e) => (e as num).toDouble())
+            .toList();
+        if (mounted && wave != null && wave.isNotEmpty) {
+          setState(() => _realAudioWave = wave);
+        }
+      } catch (_) {}
+    }
   }
 
   Future<void> _loadShader() async {
@@ -273,7 +317,9 @@ class _EditorPageState extends State<EditorPage> {
     widget.onChanged(next);
     if (clipsChanged) {
       _loaded = -1;
+      _realAudioWave = null;
       unawaited(_seek(_playhead));
+      unawaited(_loadMediaVisuals());
     } else if (_selectedClip != null) {
       unawaited(_applyPlayerSettings(_selectedClip!));
     }
@@ -525,7 +571,9 @@ class _EditorPageState extends State<EditorPage> {
   Future<void> _export() async {
     _pause();
     final settings = await Navigator.of(context).push<Project>(
-      MaterialPageRoute(builder: (_) => ExportPage(project: _project)),
+      MaterialPageRoute(
+        builder: (_) => ExportPage(project: _project, storage: widget.storage),
+      ),
     );
     if (mounted && settings != null) _update(settings, history: false);
   }
@@ -1059,6 +1107,19 @@ class _EditorPageState extends State<EditorPage> {
     );
   }
 
+  Future<void> _pickMusicFromMedia() async {
+    _pause();
+    try {
+      final picked = await _picker.pickVideo(source: ImageSource.gallery);
+      if (picked == null || !mounted) return;
+      final saved = await widget.storage.keep(picked);
+      _update(_project.copyWith(musicFile: saved, musicName: picked.name));
+      _message('Аудиодорожка «${picked.name}» добавлена для микширования при экспорте');
+    } catch (_) {
+      _message('Не удалось выбрать медиафайл для музыки.');
+    }
+  }
+
   Widget _buildVolumePanel() {
     final clip = _selectedClip;
     if (clip == null) return const Text('Выберите клип');
@@ -1073,20 +1134,42 @@ class _EditorPageState extends State<EditorPage> {
           (v) => _replace(clip, [clip.copyWith(volume: v / 100.0)]),
         ),
         const SizedBox(height: 6),
-        Row(
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => _replace(clip, [clip.copyWith(volume: 0.0)]),
-              icon: const Icon(Icons.volume_off, size: 18),
-              label: const Text('Без звука'),
-            ),
-            const SizedBox(width: 10),
-            OutlinedButton.icon(
-              onPressed: () => _replace(clip, [clip.copyWith(volume: 1.0)]),
-              icon: const Icon(Icons.volume_up, size: 18),
-              label: const Text('100%'),
-            ),
-          ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _replace(clip, [clip.copyWith(volume: 0.0)]),
+                icon: const Icon(Icons.volume_off, size: 17),
+                label: const Text('Без звука'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => _replace(clip, [clip.copyWith(volume: 1.0)]),
+                icon: const Icon(Icons.volume_up, size: 17),
+                label: const Text('100%'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: _pickMusicFromMedia,
+                icon: const Icon(Icons.music_note, size: 17),
+                label: Text(
+                  _project.musicName == null
+                      ? 'Музыка'
+                      : _project.musicName!,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_project.musicFile != null) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Убрать музыку',
+                  onPressed: () => _update(_project.copyWith(clearMusic: true)),
+                  icon: const Icon(Icons.close, size: 18, color: QCut.dim),
+                ),
+              ],
+            ],
+          ),
         ),
       ],
     );
@@ -1671,6 +1754,20 @@ class _EditorPageState extends State<EditorPage> {
                         Image.file(
                           widget.storage.media(clip.file),
                           fit: BoxFit.cover,
+                        )
+                      else if (_clipThumbs[clip.id]?.isNotEmpty ?? false)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final thumb in _clipThumbs[clip.id]!)
+                              Expanded(
+                                child: Image.file(
+                                  File(thumb),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => const SizedBox(),
+                                ),
+                              ),
+                          ],
                         ),
                       Positioned(
                         bottom: 1,
@@ -1888,7 +1985,9 @@ class _EditorPageState extends State<EditorPage> {
                       borderRadius: QCut.radiusSm,
                       border: Border.all(color: QCut.audioTrack.withValues(alpha: 0.65)),
                     ),
-                    child: CustomPaint(painter: _MiniAudioWavePainter()),
+                    child: CustomPaint(
+                      painter: _MiniAudioWavePainter(_realAudioWave),
+                    ),
                   ),
                 ),
               ),
@@ -2208,13 +2307,26 @@ class _CurvePainter extends CustomPainter {
 }
 
 class _MiniAudioWavePainter extends CustomPainter {
+  _MiniAudioWavePainter(this.wave);
+  final List<double>? wave;
+
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = QCut.audioTrack
-      ..strokeWidth = 1.5;
-    final rand = math.Random(42);
+      ..strokeWidth = 1.6;
     final mid = size.height / 2;
+    final data = wave;
+    if (data != null && data.isNotEmpty) {
+      final step = (size.width - 8) / data.length;
+      for (var i = 0; i < data.length; i++) {
+        final x = 4.0 + i * step;
+        final h = math.max(2.0, data[i] * (size.height * 0.42));
+        canvas.drawLine(Offset(x, mid - h), Offset(x, mid + h), paint);
+      }
+      return;
+    }
+    final rand = math.Random(42);
     for (var x = 4.0; x < size.width - 4; x += 3) {
       final h = 2 + rand.nextDouble() * (size.height * 0.36);
       canvas.drawLine(Offset(x, mid - h), Offset(x, mid + h), paint);
@@ -2222,5 +2334,5 @@ class _MiniAudioWavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(_MiniAudioWavePainter oldDelegate) => oldDelegate.wave != wave;
 }
