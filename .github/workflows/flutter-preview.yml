@@ -1,0 +1,95 @@
+name: Flutter preview
+
+on:
+  push:
+    tags:
+      - "flutter-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.2"
+          cache: true
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
+          "$sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - run: flutter pub get
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+      - name: Build signed Android preview
+        env:
+          QCUT_SIGNING_KEY_B64: ${{ secrets.QCUT_SIGNING_KEY_B64 }}
+          QCUT_STORE_PASSWORD: ${{ secrets.QCUT_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$QCUT_SIGNING_KEY_B64"
+          test -n "$QCUT_STORE_PASSWORD"
+          export QCUT_SIGNING_KEY_FILE="$RUNNER_TEMP/qcut-flutter-signing.p12"
+          trap 'rm -f -- "$QCUT_SIGNING_KEY_FILE"' EXIT
+          umask 077
+          printf '%s' "$QCUT_SIGNING_KEY_B64" | base64 --decode > "$QCUT_SIGNING_KEY_FILE"
+          flutter build apk --release --no-pub
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$build_tools/apksigner" verify "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/qcut-flutter-files.txt"
+          grep -Fxq 'lib/arm64-v8a/libqcut_core.so' "$RUNNER_TEMP/qcut-flutter-files.txt"
+          package_info=$("$build_tools/aapt" dump badging "$apk")
+          grep -Fq "name='com.qcut.studio'" <<< "$package_info"
+          version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_info")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "flutter-v$version"
+          fi
+          cp "$apk" "QCut-Flutter-v$version.apk"
+          sha256sum "QCut-Flutter-v$version.apk" > "QCut-Flutter-v$version.apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qcut-flutter-preview
+          path: mobile/QCut-Flutter-v*.apk*
+      - name: Publish Flutter preview
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#flutter-v}"
+          gh release create "$GITHUB_REF_NAME" "QCut-Flutter-v$version.apk" "QCut-Flutter-v$version.apk.sha256" \
+            --verify-tag --title "QCut Flutter $version" --prerelease --generate-notes \
+            --notes "Предпросмотр Flutter для Android. Устанавливается рядом с нативной QCut. Экспорт и очистка речи доступны как демонстрации интерфейса."
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.2"
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --simulator --no-codesign --no-pub
