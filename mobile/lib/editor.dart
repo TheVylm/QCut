@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import 'export.dart';
@@ -18,11 +18,13 @@ class EditorPage extends StatefulWidget {
     required this.project,
     required this.storage,
     required this.onChanged,
+    this.initialTool,
   });
 
   final Project project;
   final Projects storage;
   final ValueChanged<Project> onChanged;
+  final String? initialTool;
 
   @override
   State<EditorPage> createState() => _EditorPageState();
@@ -45,6 +47,25 @@ class _EditorPageState extends State<EditorPage> {
   bool _importing = false;
   bool _fullscreen = false;
   bool _loading = false;
+
+  // Активная встроенная панель инструментов ('color', 'filters', 'transitions', 'keyframes', 'masks', 'text', 'effects')
+  String? _activePanel;
+  int _colorTab = 0;
+  double _exposure = 0.0;
+  double _contrast = 15;
+  double _saturation = 20;
+  double _temperature = -5;
+  double _tint = 0;
+
+  String _selectedFilter = 'Кино';
+  double _filterIntensity = 70;
+  String _selectedTransition = 'Растворение';
+  double _transitionDuration = 0.5;
+  int _selectedCurve = 1;
+  String _selectedMask = 'Прямоуг.';
+
+  final Set<String> _hiddenTracks = {};
+  final Set<String> _lockedTracks = {};
 
   TimelineClip? get _selectedClip {
     for (final clip in _project.clips) {
@@ -69,6 +90,7 @@ class _EditorPageState extends State<EditorPage> {
   @override
   void initState() {
     super.initState();
+    _activePanel = widget.initialTool;
     if (_project.clips.isNotEmpty) unawaited(_seek(0));
   }
 
@@ -314,12 +336,12 @@ class _EditorPageState extends State<EditorPage> {
                   max: clip.sourceMs.toDouble(),
                   onChanged: (value) => update(() => range = value),
                 ),
-                FilledButton(
+                GradientButton(
+                  label: 'Применить',
                   onPressed:
                       range.end - range.start >= math.min(150, clip.sourceMs)
                       ? () => Navigator.pop(context, range)
                       : null,
-                  child: const Text('Применить'),
                 ),
               ],
             ),
@@ -350,6 +372,10 @@ class _EditorPageState extends State<EditorPage> {
     _update(_project.copyWith(clips: next.clips), history: false);
   }
 
+  void _togglePanel(String panel) {
+    setState(() => _activePanel = _activePanel == panel ? null : panel);
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = _selectedClip;
@@ -360,27 +386,83 @@ class _EditorPageState extends State<EditorPage> {
     final canSplit =
         selected != null &&
         _core.canSplit(selected.inMs, selected.outMs, splitAt);
+
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: Text(
-          _project.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(
+                _project.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: 'О проекте',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _message(
+                'Формат ${_project.format.label} · ${_project.resolution} · Локальный ИИ готов',
+              ),
+              icon: const Icon(Icons.help_outline, size: 19, color: QCut.dim),
+            ),
+          ],
         ),
         actions: [
-          TextButton(
-            onPressed: _export,
-            child: Text(
-              _project.resolution,
-              style: const TextStyle(color: QCut.ink),
+          InkWell(
+            onTap: _export,
+            borderRadius: QCut.radiusSm,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: QCut.raised,
+                borderRadius: QCut.radiusSm,
+                border: Border.all(color: QCut.line),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${_project.resolution} · ${_project.format.label}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(Icons.keyboard_arrow_down, size: 16, color: QCut.dim),
+                ],
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: FilledButton(
-              onPressed: _export,
-              child: const Text('Экспорт'),
+            padding: const EdgeInsets.only(right: 12),
+            child: InkWell(
+              onTap: _export,
+              borderRadius: QCut.radiusSm,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  gradient: QCut.primaryGradient,
+                  borderRadius: QCut.radiusSm,
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.ios_share, size: 16, color: QCut.onAccent),
+                    SizedBox(width: 5),
+                    Text(
+                      'Экспорт',
+                      style: TextStyle(
+                        color: QCut.onAccent,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
@@ -409,11 +491,10 @@ class _EditorPageState extends State<EditorPage> {
                             Expanded(child: preview),
                             SizedBox(
                               height: _fullscreen
-                                  ? 52
-                                  : math.min(
-                                      260.0,
-                                      constraints.maxHeight * .42,
-                                    ),
+                                  ? 50
+                                  : _activePanel != null
+                                  ? math.min(200.0, constraints.maxHeight * .32)
+                                  : math.min(265.0, constraints.maxHeight * .42),
                               child: workspace,
                             ),
                           ],
@@ -421,63 +502,359 @@ class _EditorPageState extends State<EditorPage> {
                 ),
                 if (!_fullscreen) ...[
                   const Divider(height: 1),
-                  ColoredBox(
-                    color: QCut.surface,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _Tool(
-                            Icons.add_box_outlined,
-                            'Импорт',
-                            _importing ? null : _import,
-                          ),
-                          _Tool(
-                            Icons.content_cut,
-                            'Разделить',
-                            !canSplit
-                                ? null
-                                : () {
-                                    _replace(selected, [
-                                      selected.copyWith(outMs: splitAt),
-                                      selected.copyWith(
-                                        id: widget.storage.newId(),
-                                        inMs: splitAt,
-                                      ),
-                                    ]);
-                                  },
-                          ),
-                          _Tool(
-                            Icons.timelapse_outlined,
-                            'Обрезать',
-                            selected == null ? null : () => _trim(selected),
-                          ),
-                          _Tool(
-                            Icons.delete_outline,
-                            'Удалить клип',
-                            selected == null
-                                ? null
-                                : () => _replace(selected, []),
-                          ),
-                          _Tool(
-                            Icons.tune,
-                            'Инструменты',
-                            () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const ToolsPage(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  if (_activePanel != null)
+                    _buildActivePanel()
+                  else
+                    _buildToolbar(selected, splitAt, canSplit),
                 ],
               ],
             );
           },
         ),
       ),
+    );
+  }
+
+  Widget _buildToolbar(TimelineClip? selected, int splitAt, bool canSplit) {
+    return ColoredBox(
+      color: QCut.surface,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Row(
+          children: [
+            _Tool(
+              Icons.add_box_outlined,
+              'Импорт',
+              _importing ? null : _import,
+            ),
+            _Tool(
+              Icons.content_cut,
+              'Разделить',
+              selected == null || !canSplit
+                  ? null
+                  : () {
+                      _replace(selected, [
+                        selected.copyWith(outMs: splitAt),
+                        selected.copyWith(
+                          id: widget.storage.newId(),
+                          inMs: splitAt,
+                        ),
+                      ]);
+                    },
+            ),
+            _Tool(
+              Icons.timelapse_outlined,
+              'Обрезать',
+              selected == null ? null : () => _trim(selected),
+            ),
+            _Tool(Icons.speed, 'Скорость', () => _message('Скорость 1.0x')),
+            _Tool(Icons.volume_up_outlined, 'Громкость', () => _message('Громкость 100%')),
+            _Tool(Icons.palette_outlined, 'Цвет', () => _togglePanel('color')),
+            _Tool(Icons.auto_awesome_motion, 'Фильтры', () => _togglePanel('filters')),
+            _Tool(Icons.auto_fix_high, 'Эффекты', () => _togglePanel('effects')),
+            _Tool(Icons.compare_arrows, 'Переходы', () => _togglePanel('transitions')),
+            _Tool(Icons.title, 'Текст', () => _togglePanel('text')),
+            _Tool(Icons.diamond_outlined, 'Ключ. кадры', () => _togglePanel('keyframes')),
+            _Tool(Icons.crop_free, 'Маски', () => _togglePanel('masks')),
+            _Tool(
+              Icons.psychology_outlined,
+              'ИИ',
+              () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const ToolsPage()),
+              ),
+            ),
+            _Tool(
+              Icons.delete_outline,
+              'Удалить',
+              selected == null ? null : () => _replace(selected, []),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActivePanel() {
+    return Container(
+      color: QCut.surface,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _activePanel = null),
+                icon: const Icon(Icons.arrow_back, size: 20),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                switch (_activePanel) {
+                  'color' => 'Цветокоррекция',
+                  'filters' => 'Фильтры',
+                  'transitions' => 'Переходы',
+                  'keyframes' => 'Ключевые кадры',
+                  'masks' => 'Маски',
+                  'text' => 'Текст и субтитры',
+                  _ => 'Эффекты',
+                },
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () {
+                  setState(() => _activePanel = null);
+                  _message('Настройки применены');
+                },
+                child: const Text('Готово'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          switch (_activePanel) {
+            'color' => _buildColorPanel(),
+            'filters' => _buildFiltersPanel(),
+            'transitions' => _buildTransitionsPanel(),
+            'keyframes' => _buildKeyframesPanel(),
+            'masks' => _buildMasksPanel(),
+            _ => _buildSimplePresetPanel(),
+          },
+        ],
+      ),
+    );
+  }
+
+  Widget _buildColorPanel() {
+    final tabs = ['Основные', 'Кривые', 'HSL', 'Колёса'];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            for (var i = 0; i < tabs.length; i++)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: InkWell(
+                    onTap: () => setState(() => _colorTab = i),
+                    borderRadius: QCut.radiusSm,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _colorTab == i ? QCut.accent : QCut.raised,
+                        borderRadius: QCut.radiusSm,
+                      ),
+                      child: Text(
+                        tabs[i],
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _colorTab == i ? QCut.onAccent : QCut.dim,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _SliderRow('Экспозиция', _exposure, -2, 2, (v) => setState(() => _exposure = v), isFloat: true),
+        _SliderRow('Контраст', _contrast, -50, 50, (v) => setState(() => _contrast = v)),
+        _SliderRow('Насыщенность', _saturation, -50, 50, (v) => setState(() => _saturation = v)),
+        _SliderRow('Температура', _temperature, -50, 50, (v) => setState(() => _temperature = v)),
+        _SliderRow('Оттенок', _tint, -50, 50, (v) => setState(() => _tint = v)),
+      ],
+    );
+  }
+
+  Widget _buildFiltersPanel() {
+    final filters = [
+      ('Оригинал', const [Color(0xFF3A3A4A), Color(0xFF1F1F2B)]),
+      ('Кино', const [Color(0xFF6D28D9), Color(0xFF1E1B4B)]),
+      ('Пейзаж', const [Color(0xFF0EA5E9), Color(0xFF065F46)]),
+      ('Ночь', const [Color(0xFF312E81), Color(0xFF0F172A)]),
+      ('Аниме', const [Color(0xFFEC4899), Color(0xFF6366F1)]),
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: filters.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final (name, colors) = filters[i];
+              final selected = _selectedFilter == name;
+              return GestureDetector(
+                onTap: () => setState(() => _selectedFilter = name),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: colors),
+                        borderRadius: QCut.radiusSm,
+                        border: Border.all(
+                          color: selected ? QCut.accent : QCut.line,
+                          width: selected ? 2 : 1,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      name,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: selected ? QCut.accentSoft : QCut.dim,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 6),
+        _SliderRow('Интенсивность', _filterIntensity, 0, 100, (v) => setState(() => _filterIntensity = v)),
+      ],
+    );
+  }
+
+  Widget _buildTransitionsPanel() {
+    final items = ['Нет', 'Растворение', 'Сдвиг', 'Зум', 'Размытие', 'Свет', 'Глитч', 'Вытеснение'];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final item in items)
+              ChoiceChip(
+                label: Text(item),
+                selected: _selectedTransition == item,
+                onSelected: (_) => setState(() => _selectedTransition = item),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _SliderRow(
+          'Длительность (с)',
+          _transitionDuration,
+          0.1,
+          2.0,
+          (v) => setState(() => _transitionDuration = v),
+          isFloat: true,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildKeyframesPanel() {
+    final curves = ['Линейно', 'Плавный старт', 'Плавный стоп', 'S-кривая', 'Пружина'];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 82,
+          width: double.infinity,
+          child: CustomPaint(painter: _CurvePainter(_selectedCurve)),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (var i = 0; i < curves.length; i++)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: InkWell(
+                    onTap: () => setState(() => _selectedCurve = i),
+                    borderRadius: QCut.radiusSm,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _selectedCurve == i ? QCut.accent.withValues(alpha: 0.25) : QCut.raised,
+                        borderRadius: QCut.radiusSm,
+                        border: Border.all(
+                          color: _selectedCurve == i ? QCut.accent : QCut.line,
+                        ),
+                      ),
+                      child: Text(
+                        curves[i],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMasksPanel() {
+    final masks = [
+      ('Нет', Icons.block),
+      ('Линейная', Icons.horizontal_rule),
+      ('Круг', Icons.circle_outlined),
+      ('Прямоуг.', Icons.crop_square),
+      ('Перо', Icons.draw_outlined),
+    ];
+    return Row(
+      children: [
+        for (final (name, icon) in masks)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: QCard(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                borderColor: _selectedMask == name ? QCut.accent : QCut.line,
+                color: _selectedMask == name ? QCut.accent.withValues(alpha: 0.16) : QCut.raised,
+                onTap: () => setState(() => _selectedMask = name),
+                child: Column(
+                  children: [
+                    Icon(icon, size: 20, color: _selectedMask == name ? QCut.accentSoft : QCut.ink),
+                    const SizedBox(height: 4),
+                    Text(name, style: const TextStyle(fontSize: 11)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSimplePresetPanel() {
+    final presets = _activePanel == 'text'
+        ? ['Заголовок', 'Субтитры (ИИ)', 'Неон', 'Минимал']
+        : ['Свечение', 'Кино-блик', 'Размытие фона', 'Ретро VHS'];
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final p in presets)
+          ActionChip(
+            avatar: Icon(
+              _activePanel == 'text' ? Icons.title : Icons.auto_fix_high,
+              size: 16,
+              color: QCut.accentSoft,
+            ),
+            label: Text(p),
+            onPressed: () => _message('Добавлено на таймлайн: $p'),
+          ),
+      ],
     );
   }
 
@@ -510,8 +887,8 @@ class _EditorPageState extends State<EditorPage> {
       content = Center(
         child: TextButton.icon(
           onPressed: _import,
-          icon: const Icon(Icons.add_photo_alternate_outlined),
-          label: const Text('Добавить медиа'),
+          icon: const Icon(Icons.add_photo_alternate_outlined, color: QCut.accentSoft),
+          label: const Text('Добавить медиа', style: TextStyle(color: QCut.ink)),
         ),
       );
     } else {
@@ -522,22 +899,58 @@ class _EditorPageState extends State<EditorPage> {
         ),
       );
     }
+
     return ColoredBox(
       color: QCut.stage,
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          final width = math.min(
-            bounds.maxWidth,
-            bounds.maxHeight * _project.format.ratio,
-          );
-          return Center(
-            child: SizedBox(
-              width: width,
-              height: width / _project.format.ratio,
-              child: ColoredBox(color: Colors.black, child: content),
+      child: Stack(
+        children: [
+          LayoutBuilder(
+            builder: (context, bounds) {
+              final width = math.min(
+                bounds.maxWidth,
+                bounds.maxHeight * _project.format.ratio,
+              );
+              return Center(
+                child: Container(
+                  width: width,
+                  height: width / _project.format.ratio,
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    border: Border.all(color: QCut.line.withValues(alpha: 0.6)),
+                  ),
+                  child: content,
+                ),
+              );
+            },
+          ),
+          if (!_fullscreen)
+            Positioned(
+              left: 8,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                  decoration: BoxDecoration(
+                    color: QCut.surface.withValues(alpha: 0.85),
+                    borderRadius: QCut.radius,
+                    border: Border.all(color: QCut.line),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _MiniPreviewBtn(Icons.title, 'Текст', () => _togglePanel('text')),
+                      _MiniPreviewBtn(Icons.subtitles_outlined, 'Субтитры', () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(builder: (_) => const ToolsPage()),
+                      )),
+                      _MiniPreviewBtn(Icons.auto_fix_high, 'Эффекты', () => _togglePanel('effects')),
+                      _MiniPreviewBtn(Icons.palette_outlined, 'Цвет', () => _togglePanel('color')),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          );
-        },
+        ],
       ),
     );
   }
@@ -549,6 +962,26 @@ class _EditorPageState extends State<EditorPage> {
         color: QCut.surface,
         child: Row(
           children: [
+            IconButton(
+              tooltip: 'Предпросмотр',
+              icon: Icon(
+                _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                size: 20,
+              ),
+              onPressed: () => setState(() => _fullscreen = !_fullscreen),
+            ),
+            Expanded(
+              child: Text(
+                '${formatTime(_playhead, tenths: true)} / ${formatTime(_project.durationMs)}',
+                overflow: TextOverflow.ellipsis,
+                style: QCut.mono,
+              ),
+            ),
+            IconButton(
+              tooltip: 'В начало',
+              onPressed: _project.clips.isEmpty ? null : () => unawaited(_seek(0)),
+              icon: const Icon(Icons.fast_rewind, size: 20),
+            ),
             IconButton(
               tooltip: _playing ? 'Пауза' : 'Воспроизвести',
               onPressed: _project.clips.isEmpty
@@ -565,34 +998,31 @@ class _EditorPageState extends State<EditorPage> {
                         );
                       }
                     },
-              icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
-            ),
-            Expanded(
-              child: Text(
-                '${formatTime(_playhead, tenths: true)} / ${formatTime(_project.durationMs)}',
-                overflow: TextOverflow.ellipsis,
-                style: QCut.mono,
+              icon: Icon(
+                _playing ? Icons.pause_circle_filled : Icons.play_circle_filled,
+                size: 28,
+                color: QCut.ink,
               ),
+            ),
+            IconButton(
+              tooltip: 'В конец',
+              onPressed: _project.clips.isEmpty
+                  ? null
+                  : () => unawaited(_seek(_project.durationMs)),
+              icon: const Icon(Icons.fast_forward, size: 20),
             ),
             if (!_fullscreen) ...[
               IconButton(
                 tooltip: 'Отменить',
                 onPressed: _undo.isEmpty ? null : () => _restore(_undo, _redo),
-                icon: const Icon(Icons.undo, size: 20),
+                icon: const Icon(Icons.undo, size: 19),
               ),
               IconButton(
                 tooltip: 'Повторить',
                 onPressed: _redo.isEmpty ? null : () => _restore(_redo, _undo),
-                icon: const Icon(Icons.redo, size: 20),
+                icon: const Icon(Icons.redo, size: 19),
               ),
             ],
-            IconButton(
-              tooltip: 'Предпросмотр',
-              icon: Icon(
-                _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-              ),
-              onPressed: () => setState(() => _fullscreen = !_fullscreen),
-            ),
           ],
         ),
       ),
@@ -602,7 +1032,11 @@ class _EditorPageState extends State<EditorPage> {
 
   Widget _timeline() => LayoutBuilder(
     builder: (context, box) {
-      final origin = box.maxWidth * .38 - _playhead * _zoom / 1000;
+      const headerWidth = 54.0;
+      final trackAreaLeft = headerWidth;
+      final playheadX = trackAreaLeft + (box.maxWidth - trackAreaLeft) * .35;
+      final origin = playheadX - _playhead * _zoom / 1000;
+
       var start = 0;
       final tiles = <Widget>[];
       for (final clip in _project.clips) {
@@ -610,13 +1044,13 @@ class _EditorPageState extends State<EditorPage> {
         final left = origin + start * _zoom / 1000;
         final width = clip.durationMs * _zoom / 1000;
         start += clip.durationMs;
-        if (left + width <= 0 || left >= box.maxWidth) continue;
+        if (left + width <= trackAreaLeft || left >= box.maxWidth) continue;
         tiles.add(
           Positioned(
             left: left,
-            top: 29,
+            top: 28,
             width: width,
-            height: 57,
+            height: 46,
             child: GestureDetector(
               onTap: () {
                 setState(() => _selected = clip.id);
@@ -625,13 +1059,14 @@ class _EditorPageState extends State<EditorPage> {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: QCut.raised,
-                  borderRadius: QCut.radius,
+                  borderRadius: QCut.radiusSm,
                   border: Border.all(
                     color: clip.id == _selected ? QCut.accent : QCut.line,
+                    width: clip.id == _selected ? 2 : 1,
                   ),
                 ),
                 child: ClipRRect(
-                  borderRadius: QCut.radius,
+                  borderRadius: QCut.radiusSm,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -645,16 +1080,14 @@ class _EditorPageState extends State<EditorPage> {
                         left: 3,
                         right: 3,
                         child: ColoredBox(
-                          color: clip.isImage
-                              ? QCut.stage.withValues(alpha: .75)
-                              : QCut.raised,
+                          color: QCut.stage.withValues(alpha: .72),
                           child: Padding(
-                            padding: const EdgeInsets.all(4),
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                             child: Text(
                               clip.name,
                               overflow: TextOverflow.ellipsis,
                               maxLines: 1,
-                              style: const TextStyle(fontSize: 11),
+                              style: const TextStyle(fontSize: 10),
                             ),
                           ),
                         ),
@@ -667,13 +1100,15 @@ class _EditorPageState extends State<EditorPage> {
           ),
         );
       }
+
       final end = origin + _project.durationMs * _zoom / 1000;
       final total = _project.durationMs;
-      final firstTick = math.max(0, ((-origin / _zoom).floor()));
+      final firstTick = math.max(0, ((trackAreaLeft - origin) / _zoom).floor());
       final lastTick = math.min(
-        (total / 1000).ceil() + 2,
+        (total / 1000).ceil() + 3,
         ((box.maxWidth - origin) / _zoom).ceil(),
       );
+
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
         onHorizontalDragStart: (_) => _pause(),
@@ -693,75 +1128,172 @@ class _EditorPageState extends State<EditorPage> {
           child: Stack(
             clipBehavior: Clip.hardEdge,
             children: [
+              // Шкала времени
               for (var tick = firstTick; tick <= lastTick; tick++)
                 Positioned(
                   left: origin + tick * _zoom,
-                  top: 3,
+                  top: 4,
                   child: Text(formatTime(tick * 1000), style: QCut.mono),
                 ),
               const Positioned(
-                top: 25,
+                top: 24,
                 left: 0,
                 right: 0,
                 child: Divider(height: 1),
               ),
-              const Positioned(
-                top: 94,
-                left: 0,
-                right: 0,
-                height: 34,
-                child: ColoredBox(
-                  color: QCut.surface,
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    child: Text(
-                      'Видео',
-                      style: TextStyle(color: QCut.dim, fontSize: 12),
+
+              // Видео клипы
+              ...tiles,
+              if (end > trackAreaLeft - 40 && end < box.maxWidth)
+                Positioned(
+                  left: math.max(trackAreaLeft + 6, end + 6),
+                  top: 31,
+                  child: InkWell(
+                    onTap: _importing ? null : _import,
+                    borderRadius: QCut.radiusSm,
+                    child: Container(
+                      width: 36,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: QCut.raised,
+                        borderRadius: QCut.radiusSm,
+                        border: Border.all(color: QCut.line),
+                      ),
+                      child: const Icon(Icons.add, size: 20, color: QCut.ink),
+                    ),
+                  ),
+                ),
+
+              // Вспомогательные дорожки: Текст, Эффекты, Аудио
+              Positioned(
+                top: 80,
+                left: trackAreaLeft + 6,
+                right: 24,
+                height: 28,
+                child: GestureDetector(
+                  onTap: () => _togglePanel('text'),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.centerLeft,
+                    decoration: BoxDecoration(
+                      color: QCut.textTrack.withValues(alpha: 0.45),
+                      borderRadius: QCut.radiusSm,
+                      border: Border.all(color: QCut.textTrack),
+                    ),
+                    child: const Text(
+                      'Т  Нажмите, чтобы добавить текст или субтитры',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: QCut.ink),
                     ),
                   ),
                 ),
               ),
-              ...tiles,
-              if (end > -40 && end < box.maxWidth)
-                Positioned(
-                  left: end + 4,
-                  top: 33,
-                  child: IconButton.filledTonal(
-                    tooltip: 'Добавить клип',
-                    onPressed: _importing ? null : _import,
-                    icon: const Icon(Icons.add, size: 19),
-                  ),
-                ),
               Positioned(
-                left: box.maxWidth * .38,
-                top: 21,
-                bottom: 0,
-                child: IgnorePointer(
-                  child: Container(width: 1.5, color: QCut.accent),
+                top: 114,
+                left: trackAreaLeft + 6,
+                right: 48,
+                height: 26,
+                child: GestureDetector(
+                  onTap: () => _togglePanel('effects'),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.centerLeft,
+                    decoration: BoxDecoration(
+                      color: QCut.fxTrack.withValues(alpha: 0.28),
+                      borderRadius: QCut.radiusSm,
+                      border: Border.all(color: QCut.fxTrack.withValues(alpha: 0.7)),
+                    ),
+                    child: const Text(
+                      '✦  Эффекты и фильтры',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: QCut.accentSoft),
+                    ),
+                  ),
                 ),
               ),
               Positioned(
-                bottom: 3,
-                right: 5,
+                top: 146,
+                left: trackAreaLeft + 6,
+                right: 16,
+                height: 30,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: QCut.audioTrack.withValues(alpha: 0.22),
+                    borderRadius: QCut.radiusSm,
+                    border: Border.all(color: QCut.audioTrack.withValues(alpha: 0.65)),
+                  ),
+                  child: CustomPaint(painter: _MiniAudioWavePainter()),
+                ),
+              ),
+
+              // Левая колонка управления дорожками (глаз / замок)
+              Positioned(
+                left: 0,
+                top: 24,
+                bottom: 0,
+                width: headerWidth,
+                child: ColoredBox(
+                  color: QCut.surface,
+                  child: Column(
+                    children: [
+                      _trackHeader('video', Icons.videocam_outlined, 52),
+                      _trackHeader('text', Icons.title, 34),
+                      _trackHeader('fx', Icons.auto_fix_high, 32),
+                      _trackHeader('audio', Icons.music_note_outlined, 36),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Вертикальный Playhead
+              Positioned(
+                left: playheadX,
+                top: 18,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      Expanded(child: Container(width: 1.5, color: Colors.white)),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Зум
+              Positioned(
+                bottom: 2,
+                right: 4,
                 child: Row(
                   children: [
                     IconButton(
                       tooltip: 'Уменьшить масштаб',
+                      visualDensity: VisualDensity.compact,
                       onPressed: _zoom <= 30
                           ? null
                           : () => setState(
                               () => _zoom = math.max(30.0, _zoom / 1.5),
                             ),
-                      icon: const Icon(Icons.zoom_out, size: 19),
+                      icon: const Icon(Icons.zoom_out, size: 18),
                     ),
                     IconButton(
                       tooltip: 'Увеличить масштаб',
+                      visualDensity: VisualDensity.compact,
                       onPressed: _zoom >= 220
                           ? null
                           : () => setState(
                               () => _zoom = math.min(220.0, _zoom * 1.5),
                             ),
-                      icon: const Icon(Icons.zoom_in, size: 19),
+                      icon: const Icon(Icons.zoom_in, size: 18),
                     ),
                   ],
                 ),
@@ -772,6 +1304,40 @@ class _EditorPageState extends State<EditorPage> {
       );
     },
   );
+
+  Widget _trackHeader(String id, IconData icon, double height) {
+    final hidden = _hiddenTracks.contains(id);
+    final locked = _lockedTracks.contains(id);
+    return SizedBox(
+      height: height,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          GestureDetector(
+            onTap: () => setState(() {
+              hidden ? _hiddenTracks.remove(id) : _hiddenTracks.add(id);
+            }),
+            child: Icon(
+              hidden ? Icons.visibility_off : Icons.visibility,
+              size: 14,
+              color: hidden ? QCut.dim.withValues(alpha: 0.4) : QCut.dim,
+            ),
+          ),
+          const SizedBox(width: 6),
+          GestureDetector(
+            onTap: () => setState(() {
+              locked ? _lockedTracks.remove(id) : _lockedTracks.add(id);
+            }),
+            child: Icon(
+              locked ? Icons.lock : icon,
+              size: 14,
+              color: locked ? QCut.accentSoft : QCut.dim,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Tool extends StatelessWidget {
@@ -782,15 +1348,16 @@ class _Tool extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = action == null ? QCut.dim.withValues(alpha: .48) : QCut.ink;
+    final color = action == null ? QCut.dim.withValues(alpha: .42) : QCut.ink;
     return InkWell(
       onTap: action,
+      borderRadius: QCut.radiusSm,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 12),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 11),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 22, color: color),
+            Icon(icon, size: 21, color: color),
             const SizedBox(height: 4),
             Text(label, style: TextStyle(fontSize: 11, color: color)),
           ],
@@ -798,4 +1365,148 @@ class _Tool extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MiniPreviewBtn extends StatelessWidget {
+  const _MiniPreviewBtn(this.icon, this.tooltip, this.onTap);
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: tooltip,
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+    onPressed: onTap,
+    icon: Icon(icon, size: 17, color: QCut.ink),
+  );
+}
+
+class _SliderRow extends StatelessWidget {
+  const _SliderRow(
+    this.label,
+    this.value,
+    this.min,
+    this.max,
+    this.onChanged, {
+    this.isFloat = false,
+  });
+
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+  final bool isFloat;
+
+  @override
+  Widget build(BuildContext context) {
+    final formatted = isFloat
+        ? value.toStringAsFixed(2)
+        : '${value > 0 ? '+' : ''}${value.round()}';
+    return SizedBox(
+      height: 30,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 96,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: QCut.dim),
+            ),
+          ),
+          Expanded(
+            child: Slider(
+              value: value.clamp(min, max),
+              min: min,
+              max: max,
+              onChanged: onChanged,
+            ),
+          ),
+          SizedBox(
+            width: 44,
+            child: Text(
+              formatted,
+              textAlign: TextAlign.right,
+              style: QCut.mono,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CurvePainter extends CustomPainter {
+  _CurvePainter(this.preset);
+  final int preset;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(8)),
+      Paint()..color = QCut.canvas,
+    );
+    final grid = Paint()
+      ..color = QCut.line
+      ..strokeWidth = 0.7;
+    for (var i = 1; i < 4; i++) {
+      final y = size.height * i / 4;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+
+    final path = Path()..moveTo(12, size.height - 12);
+    final c1 = switch (preset) {
+      1 => Offset(size.width * .45, size.height - 12),
+      2 => Offset(size.width * .15, 14),
+      3 => Offset(size.width * .5, size.height - 8),
+      4 => Offset(size.width * .3, 6),
+      _ => Offset(size.width * .33, size.height * .66),
+    };
+    final c2 = switch (preset) {
+      1 => Offset(size.width * .75, 14),
+      2 => Offset(size.width * .55, 14),
+      3 => Offset(size.width * .5, 12),
+      4 => Offset(size.width * .7, size.height * .4),
+      _ => Offset(size.width * .66, size.height * .33),
+    };
+    path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, size.width - 12, 12);
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = QCut.accentSoft
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2,
+    );
+
+    final dot = Paint()..color = Colors.white;
+    canvas.drawCircle(Offset(12, size.height - 12), 4, dot);
+    canvas.drawCircle(Offset(size.width - 12, 12), 4, dot);
+  }
+
+  @override
+  bool shouldRepaint(_CurvePainter oldDelegate) => oldDelegate.preset != preset;
+}
+
+class _MiniAudioWavePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = QCut.audioTrack
+      ..strokeWidth = 1.5;
+    final rand = math.Random(42);
+    final mid = size.height / 2;
+    for (var x = 4.0; x < size.width - 4; x += 3) {
+      final h = 2 + rand.nextDouble() * (size.height * 0.36);
+      canvas.drawLine(Offset(x, mid - h), Offset(x, mid + h), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
