@@ -73,6 +73,8 @@ data class TimelineClip(
     val sharpness: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
+    val brightness: Float = 0f,
+    val temperature: Float = 0f,
     val fadeToBlack: Boolean = false
 ) {
     val effectiveDurationMs: Long

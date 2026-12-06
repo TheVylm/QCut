@@ -89,6 +89,7 @@ fun EditorScreen(
     var importing by remember { mutableStateOf(false) }
     var panel by rememberSaveable { mutableStateOf<EditorPanel?>(null) }
     var speechTask by rememberSaveable { mutableStateOf(SpeechTask.PAUSES) }
+    var styleDraft by remember { mutableStateOf<TimelineClip?>(null) }
     var currentIndex by remember { mutableIntStateOf(0) }
     var samplePlayback by remember { mutableStateOf<Job?>(null) }
     var showTrim by rememberSaveable { mutableStateOf(false) }
@@ -183,9 +184,12 @@ fun EditorScreen(
             delay(60)
         }
     }
-    val previewClip = project.clips.getOrNull(currentIndex)
-    LaunchedEffect(previewClip?.filter, previewClip?.contrast, previewClip?.saturation) {
-        player.setVideoEffects(previewClip?.colorEffects().orEmpty())
+    val playbackClip = project.clips.getOrNull(currentIndex)
+    val previewClip = styleDraft?.takeIf { it.id == playbackClip?.id } ?: playbackClip
+    val previewEffects = remember(previewClip) { previewClip?.colorEffects().orEmpty() }
+    LaunchedEffect(previewEffects) {
+        if (styleDraft != null) delay(45)
+        player.setVideoEffects(previewEffects)
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -421,7 +425,11 @@ fun EditorScreen(
                             player.pause()
                             panel = EditorPanel.SPEECH
                         }
-                        EditorTool(Icons.Outlined.Tune, "Цвет") { panel = EditorPanel.STYLE }
+                        EditorTool(Icons.Outlined.Tune, "Цвет") {
+                            player.pause()
+                            if (position !in clipStart until (clipStart + selected.previewDurationMs)) seekTo(clipStart)
+                            panel = EditorPanel.STYLE
+                        }
                         if (selected.type == MediaType.VIDEO) {
                             val muted = selected.volume <= 0f
                             EditorTool(if (muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
@@ -493,9 +501,12 @@ fun EditorScreen(
         )
     }
     if (panel == EditorPanel.STYLE && selected != null) {
-        ClipStyleSheet(selected, selectedIndex < project.clips.lastIndex, onDismiss = { panel = null }) {
-            replaceSelection(listOf(it))
-        }
+        ClipStyleSheet(
+            styleDraft ?: selected, selectedIndex < project.clips.lastIndex,
+            onDismiss = { styleDraft = null; panel = null },
+            onAdjust = { styleDraft = it },
+            onUpdate = { styleDraft = null; replaceSelection(listOf(it)) }
+        )
     }
     if (panel == EditorPanel.CAPTIONS) {
         CaptionsSheet(

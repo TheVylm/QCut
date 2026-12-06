@@ -13,6 +13,7 @@ import androidx.media3.common.Effect
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.OverlayEffect
@@ -55,8 +56,13 @@ internal fun TimelineClip.colorEffects(): List<Effect> = buildList {
         FilterPreset.FILM -> add(HslAdjustment.Builder().adjustSaturation(-24f).adjustLightness(5f).build())
         FilterPreset.WARM -> add(RgbAdjustment.Builder().setRedScale(1.13f).setBlueScale(0.88f).build())
     }
+    if (brightness != 0f) add(Brightness((brightness / 100f).coerceIn(-1f, 1f)))
     if (contrast != 0f) add(Contrast((contrast / 100f).coerceIn(-1f, 1f)))
     if (saturation != 0f) add(HslAdjustment.Builder().adjustSaturation(saturation.coerceIn(-100f, 100f)).build())
+    if (temperature != 0f) {
+        val shift = temperature.coerceIn(-100f, 100f) / 400f
+        add(RgbAdjustment.Builder().setRedScale(1f + shift).setBlueScale(1f - shift).build())
+    }
 }
 
 @OptIn(UnstableApi::class)

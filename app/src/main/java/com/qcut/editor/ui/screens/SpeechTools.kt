@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
@@ -28,6 +29,7 @@ import com.qcut.editor.ui.components.formatTime
 import com.qcut.editor.ui.theme.QCutColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 internal enum class SpeechTask(val label: String) {
     PAUSES("Паузы"), FILLERS("Слова-паразиты"), CAPTIONS("Автосубтитры")
@@ -288,29 +290,86 @@ internal fun CaptionsSheet(
     }
 }
 
+private enum class StyleTab(val title: String) {
+    FILTERS("Фильтры"), COLOR("Цвет"), TRANSITION("Переход")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ClipStyleSheet(clip: TimelineClip, canTransition: Boolean, onDismiss: () -> Unit, onUpdate: (TimelineClip) -> Unit) {
+internal fun ClipStyleSheet(
+    clip: TimelineClip,
+    canTransition: Boolean,
+    onDismiss: () -> Unit,
+    onAdjust: (TimelineClip) -> Unit,
+    onUpdate: (TimelineClip) -> Unit
+) {
+    var tab by rememberSaveable { mutableStateOf(StyleTab.FILTERS) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = QCutColors.Surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 22.dp)) {
-            Text("Цвет и переход", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Оформление клипа", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterPreset.entries.forEach { filter ->
-                    FilterChip(selected = clip.filter == filter, label = { Text(filter.label) },
-                        onClick = { onUpdate(clip.copy(filter = filter)) })
+                StyleTab.entries.forEach { option ->
+                    FilterChip(selected = tab == option, label = { Text(option.title) }, onClick = { tab = option })
                 }
             }
             HorizontalDivider(color = QCutColors.Hairline)
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Переход через чёрный")
-                    Text(if (canTransition) "На стыке со следующим клипом" else "Добавьте следующий клип",
-                        style = MaterialTheme.typography.bodySmall, color = QCutColors.TextSecondary)
+            when (tab) {
+                StyleTab.FILTERS -> {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterPreset.entries.forEach { filter ->
+                            FilterChip(selected = clip.filter == filter, label = { Text(filter.label) },
+                                onClick = { onUpdate(clip.copy(filter = filter)) })
+                        }
+                    }
                 }
-                Switch(checked = clip.fadeToBlack && canTransition, enabled = canTransition,
-                    onCheckedChange = { onUpdate(clip.copy(fadeToBlack = it)) })
+                StyleTab.COLOR -> {
+                    ColorSlider("Яркость", clip.brightness, { onAdjust(clip.copy(brightness = it)) },
+                        { onUpdate(clip.copy(brightness = it)) })
+                    ColorSlider("Контраст", clip.contrast, { onAdjust(clip.copy(contrast = it)) },
+                        { onUpdate(clip.copy(contrast = it)) })
+                    ColorSlider("Насыщенность", clip.saturation, { onAdjust(clip.copy(saturation = it)) },
+                        { onUpdate(clip.copy(saturation = it)) })
+                    ColorSlider("Температура", clip.temperature, { onAdjust(clip.copy(temperature = it)) },
+                        { onUpdate(clip.copy(temperature = it)) })
+                    TextButton(onClick = { onUpdate(clip.copy(brightness = 0f, contrast = 0f, saturation = 0f, temperature = 0f)) }) {
+                        Text("Сбросить коррекцию")
+                    }
+                }
+                StyleTab.TRANSITION -> {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Переход через чёрный")
+                            Text(if (canTransition) "На стыке со следующим клипом" else "Добавьте следующий клип",
+                                style = MaterialTheme.typography.bodySmall, color = QCutColors.TextSecondary)
+                        }
+                        Switch(checked = clip.fadeToBlack && canTransition, enabled = canTransition,
+                            onCheckedChange = { onUpdate(clip.copy(fadeToBlack = it)) })
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ColorSlider(label: String, value: Float, onPreview: (Float) -> Unit, onCommit: (Float) -> Unit) {
+    var actual by remember(value) { mutableFloatStateOf(value.coerceIn(-100f, 100f)) }
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            val amount = actual.roundToInt()
+            Text(if (amount > 0) "+$amount" else amount.toString(),
+                fontFamily = FontFamily.Monospace, color = QCutColors.TextSecondary)
+        }
+        Slider(
+            value = actual, onValueChange = { actual = it; onPreview(it) },
+            onValueChangeFinished = { onCommit(actual.roundToInt().toFloat()) },
+            valueRange = -100f..100f,
+            modifier = Modifier.fillMaxWidth().height(40.dp)
+        )
     }
 }

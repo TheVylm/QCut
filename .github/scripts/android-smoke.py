@@ -88,7 +88,12 @@ try:
     tap("Автосубтитры")
     tap("Английский")
     tap("Установить ZIP")
-    tap(model.name)
+    try:
+        tap(model.name, timeout=6)
+    except AssertionError:
+        tap("Show roots")
+        tap("Downloads")
+        tap(model.name)
     find("Модель установлена.", timeout=100)
     tap("Анализировать клип")
     tap(re.compile(r"Добавить субтитры \([1-9]\d*\)"), timeout=120)
