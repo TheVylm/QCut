@@ -24,6 +24,8 @@ class TimelineClip {
     required this.sourceMs,
     required this.inMs,
     required this.outMs,
+    this.speed = 1.0,
+    this.volume = 1.0,
   });
 
   final String id;
@@ -33,10 +35,18 @@ class TimelineClip {
   final int sourceMs;
   final int inMs;
   final int outMs;
+  final double speed;
+  final double volume;
 
-  int get durationMs => outMs - inMs;
+  int get durationMs => ((outMs - inMs) / speed).round().clamp(100, 36000000);
 
-  TimelineClip copyWith({String? id, int? inMs, int? outMs}) => TimelineClip(
+  TimelineClip copyWith({
+    String? id,
+    int? inMs,
+    int? outMs,
+    double? speed,
+    double? volume,
+  }) => TimelineClip(
     id: id ?? this.id,
     name: name,
     file: file,
@@ -44,6 +54,8 @@ class TimelineClip {
     sourceMs: sourceMs,
     inMs: inMs ?? this.inMs,
     outMs: outMs ?? this.outMs,
+    speed: speed ?? this.speed,
+    volume: volume ?? this.volume,
   );
 
   Map<String, Object> toJson() => {
@@ -54,6 +66,8 @@ class TimelineClip {
     'sourceMs': sourceMs,
     'inMs': inMs,
     'outMs': outMs,
+    'speed': speed,
+    'volume': volume,
   };
 
   factory TimelineClip.fromJson(Map<String, dynamic> json) => TimelineClip(
@@ -64,6 +78,143 @@ class TimelineClip {
     sourceMs: json['sourceMs'] as int,
     inMs: json['inMs'] as int,
     outMs: json['outMs'] as int,
+    speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
+    volume: (json['volume'] as num?)?.toDouble() ?? 1.0,
+  );
+}
+
+class TextOverlayItem {
+  const TextOverlayItem({
+    required this.id,
+    required this.text,
+    required this.startMs,
+    required this.endMs,
+    this.colorValue = 0xFFFFFFFF,
+    this.fontSize = 24,
+    this.isSubtitle = false,
+  });
+
+  final String id;
+  final String text;
+  final int startMs;
+  final int endMs;
+  final int colorValue;
+  final double fontSize;
+  final bool isSubtitle;
+
+  TextOverlayItem copyWith({
+    String? text,
+    int? startMs,
+    int? endMs,
+    int? colorValue,
+    double? fontSize,
+  }) => TextOverlayItem(
+    id: id,
+    text: text ?? this.text,
+    startMs: startMs ?? this.startMs,
+    endMs: endMs ?? this.endMs,
+    colorValue: colorValue ?? this.colorValue,
+    fontSize: fontSize ?? this.fontSize,
+    isSubtitle: isSubtitle,
+  );
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'text': text,
+    'startMs': startMs,
+    'endMs': endMs,
+    'colorValue': colorValue,
+    'fontSize': fontSize,
+    'isSubtitle': isSubtitle,
+  };
+
+  factory TextOverlayItem.fromJson(Map<String, dynamic> json) => TextOverlayItem(
+    id: json['id'] as String,
+    text: json['text'] as String,
+    startMs: json['startMs'] as int,
+    endMs: json['endMs'] as int,
+    colorValue: json['colorValue'] as int? ?? 0xFFFFFFFF,
+    fontSize: (json['fontSize'] as num?)?.toDouble() ?? 24,
+    isSubtitle: json['isSubtitle'] as bool? ?? false,
+  );
+}
+
+class ColorSettings {
+  const ColorSettings({
+    this.exposure = 0.0,
+    this.contrast = 0.0,
+    this.saturation = 0.0,
+    this.temperature = 0.0,
+    this.tint = 0.0,
+    this.filter = 'Оригинал',
+    this.filterIntensity = 75.0,
+    this.aiEnhance = false,
+    this.aiRemoveBg = false,
+  });
+
+  final double exposure;
+  final double contrast;
+  final double saturation;
+  final double temperature;
+  final double tint;
+  final String filter;
+  final double filterIntensity;
+  final bool aiEnhance;
+  final bool aiRemoveBg;
+
+  bool get isNeutral =>
+      exposure == 0 &&
+      contrast == 0 &&
+      saturation == 0 &&
+      temperature == 0 &&
+      tint == 0 &&
+      filter == 'Оригинал' &&
+      !aiEnhance;
+
+  ColorSettings copyWith({
+    double? exposure,
+    double? contrast,
+    double? saturation,
+    double? temperature,
+    double? tint,
+    String? filter,
+    double? filterIntensity,
+    bool? aiEnhance,
+    bool? aiRemoveBg,
+  }) => ColorSettings(
+    exposure: exposure ?? this.exposure,
+    contrast: contrast ?? this.contrast,
+    saturation: saturation ?? this.saturation,
+    temperature: temperature ?? this.temperature,
+    tint: tint ?? this.tint,
+    filter: filter ?? this.filter,
+    filterIntensity: filterIntensity ?? this.filterIntensity,
+    aiEnhance: aiEnhance ?? this.aiEnhance,
+    aiRemoveBg: aiRemoveBg ?? this.aiRemoveBg,
+  );
+
+  Map<String, Object> toJson() => {
+    'exposure': exposure,
+    'contrast': contrast,
+    'saturation': saturation,
+    'temperature': temperature,
+    'tint': tint,
+    'filter': filter,
+    'filterIntensity': filterIntensity,
+    'aiEnhance': aiEnhance,
+    'aiRemoveBg': aiRemoveBg,
+  };
+
+  factory ColorSettings.fromJson(Map<String, dynamic> json) => ColorSettings(
+    exposure: (json['exposure'] as num?)?.toDouble() ?? 0.0,
+    contrast: (json['contrast'] as num?)?.toDouble() ?? 0.0,
+    saturation: (json['saturation'] as num?)?.toDouble() ?? 0.0,
+    temperature: (json['temperature'] as num?)?.toDouble() ?? 0.0,
+    tint: (json['tint'] as num?)?.toDouble() ?? 0.0,
+    filter: json['filter'] as String? ?? 'Оригинал',
+    filterIntensity: (json['filterIntensity'] as num?)?.toDouble() ?? 75.0,
+    aiEnhance: json['aiEnhance'] as bool? ?? false,
+    aiRemoveBg: json['aiRemoveBg'] as bool? ?? false,
   );
 }
 
@@ -73,6 +224,12 @@ class Project {
     required this.name,
     required this.format,
     this.clips = const [],
+    this.texts = const [],
+    this.color = const ColorSettings(),
+    this.effect = 'Нет',
+    this.transition = 'Растворение',
+    this.transitionDuration = 0.5,
+    this.mask = 'Нет',
     this.resolution = '1080p',
     this.codec = 'H.264',
     this.bitrate = 12,
@@ -82,6 +239,12 @@ class Project {
   final String name;
   final FrameFormat format;
   final List<TimelineClip> clips;
+  final List<TextOverlayItem> texts;
+  final ColorSettings color;
+  final String effect;
+  final String transition;
+  final double transitionDuration;
+  final String mask;
   final String resolution;
   final String codec;
   final int bitrate;
@@ -91,6 +254,12 @@ class Project {
   Project copyWith({
     String? name,
     List<TimelineClip>? clips,
+    List<TextOverlayItem>? texts,
+    ColorSettings? color,
+    String? effect,
+    String? transition,
+    double? transitionDuration,
+    String? mask,
     String? resolution,
     String? codec,
     int? bitrate,
@@ -99,6 +268,12 @@ class Project {
     name: name ?? this.name,
     format: format,
     clips: clips ?? this.clips,
+    texts: texts ?? this.texts,
+    color: color ?? this.color,
+    effect: effect ?? this.effect,
+    transition: transition ?? this.transition,
+    transitionDuration: transitionDuration ?? this.transitionDuration,
+    mask: mask ?? this.mask,
     resolution: resolution ?? this.resolution,
     codec: codec ?? this.codec,
     bitrate: bitrate ?? this.bitrate,
@@ -109,6 +284,12 @@ class Project {
     'name': name,
     'format': format.name,
     'clips': clips.map((clip) => clip.toJson()).toList(),
+    'texts': texts.map((t) => t.toJson()).toList(),
+    'color': color.toJson(),
+    'effect': effect,
+    'transition': transition,
+    'transitionDuration': transitionDuration,
+    'mask': mask,
     'resolution': resolution,
     'codec': codec,
     'bitrate': bitrate,
@@ -121,6 +302,18 @@ class Project {
     clips: (json['clips'] as List)
         .map((clip) => TimelineClip.fromJson(clip as Map<String, dynamic>))
         .toList(),
+    texts: (json['texts'] as List?)
+            ?.map((t) => TextOverlayItem.fromJson(t as Map<String, dynamic>))
+            .toList() ??
+        const [],
+    color: json['color'] is Map<String, dynamic>
+        ? ColorSettings.fromJson(json['color'] as Map<String, dynamic>)
+        : const ColorSettings(),
+    effect: json['effect'] as String? ?? 'Нет',
+    transition: json['transition'] as String? ?? 'Растворение',
+    transitionDuration:
+        (json['transitionDuration'] as num?)?.toDouble() ?? 0.5,
+    mask: json['mask'] as String? ?? 'Нет',
     resolution: json['resolution'] as String? ?? '1080p',
     codec: json['codec'] as String? ?? 'H.264',
     bitrate: json['bitrate'] as int? ?? 12,

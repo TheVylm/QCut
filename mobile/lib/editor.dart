@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import 'color_matrix.dart';
 import 'export.dart';
 import 'local_tools.dart';
 import 'native_timeline.dart';
@@ -48,21 +50,11 @@ class _EditorPageState extends State<EditorPage> {
   bool _fullscreen = false;
   bool _loading = false;
 
-  // Активная встроенная панель инструментов ('color', 'filters', 'transitions', 'keyframes', 'masks', 'text', 'effects')
+  // Активная встроенная панель инструментов ('color', 'filters', 'transitions', 'keyframes', 'masks', 'text', 'effects', 'speed', 'volume')
   String? _activePanel;
   int _colorTab = 0;
-  double _exposure = 0.0;
-  double _contrast = 15;
-  double _saturation = 20;
-  double _temperature = -5;
-  double _tint = 0;
-
-  String _selectedFilter = 'Кино';
-  double _filterIntensity = 70;
-  String _selectedTransition = 'Растворение';
-  double _transitionDuration = 0.5;
   int _selectedCurve = 1;
-  String _selectedMask = 'Прямоуг.';
+  int _effectTab = 0;
 
   final Set<String> _hiddenTracks = {};
   final Set<String> _lockedTracks = {};
@@ -71,7 +63,7 @@ class _EditorPageState extends State<EditorPage> {
     for (final clip in _project.clips) {
       if (clip.id == _selected) return clip;
     }
-    return null;
+    return _project.clips.firstOrNull;
   }
 
   int _startOf(int index) => _project.clips
@@ -91,6 +83,7 @@ class _EditorPageState extends State<EditorPage> {
   void initState() {
     super.initState();
     _activePanel = widget.initialTool;
+    _selected = _project.clips.firstOrNull?.id;
     if (_project.clips.isNotEmpty) unawaited(_seek(0));
   }
 
@@ -130,8 +123,9 @@ class _EditorPageState extends State<EditorPage> {
         setState(() => _playhead = _project.durationMs);
       }
     } else {
+      final timelineOffset = ((source - clip.inMs) / clip.speed).round();
       setState(
-        () => _playhead = _startOf(_loaded) + math.max(0, source - clip.inMs),
+        () => _playhead = _startOf(_loaded) + math.max(0, timelineOffset),
       );
     }
   }
@@ -140,6 +134,14 @@ class _EditorPageState extends State<EditorPage> {
     _photoTimer?.cancel();
     unawaited(_player?.pause());
     if (_playing && mounted) setState(() => _playing = false);
+  }
+
+  Future<void> _applyPlayerSettings(TimelineClip clip) async {
+    final player = _player;
+    if (player == null || !player.value.isInitialized) return;
+    final muted = _hiddenTracks.contains('audio');
+    await player.setVolume(muted ? 0.0 : clip.volume);
+    await player.setPlaybackSpeed(clip.speed);
   }
 
   Future<void> _seek(int position, {bool play = false}) async {
@@ -194,11 +196,11 @@ class _EditorPageState extends State<EditorPage> {
     }
     final player = _player;
     if (player != null) {
+      await _applyPlayerSettings(clip);
+      final sourcePos = clip.inMs + ((value - _startOf(index)) * clip.speed).round();
       await player.seekTo(
         Duration(
-          milliseconds: (clip.inMs + value - _startOf(index))
-              .clamp(clip.inMs, clip.outMs - 1)
-              .toInt(),
+          milliseconds: sourcePos.clamp(clip.inMs, math.max(clip.inMs, clip.outMs - 1)).toInt(),
         ),
       );
     }
@@ -211,7 +213,7 @@ class _EditorPageState extends State<EditorPage> {
           timer.cancel();
           return;
         }
-        final now = value + elapsed.elapsedMilliseconds;
+        final now = value + (elapsed.elapsedMilliseconds * clip.speed).round();
         if (now >= end) {
           timer.cancel();
           if (index + 1 < _project.clips.length) {
@@ -244,6 +246,8 @@ class _EditorPageState extends State<EditorPage> {
     if (clipsChanged) {
       _loaded = -1;
       unawaited(_seek(_playhead));
+    } else if (_selectedClip != null) {
+      unawaited(_applyPlayerSettings(_selectedClip!));
     }
   }
 
@@ -308,7 +312,7 @@ class _EditorPageState extends State<EditorPage> {
     final index = _project.clips.indexOf(clip);
     if (index < 0) return;
     final clips = _project.clips.toList()..replaceRange(index, index + 1, next);
-    _selected = next.firstOrNull?.id;
+    _selected = next.firstOrNull?.id ?? clips.firstOrNull?.id;
     _update(_project.copyWith(clips: clips));
   }
 
@@ -357,6 +361,87 @@ class _EditorPageState extends State<EditorPage> {
     }
   }
 
+  Future<void> _addTextDialog() async {
+    final controller = TextEditingController();
+    var selectedColor = 0xFFFFFFFF;
+    final colors = [0xFFFFFFFF, 0xFFFACC15, 0xFFA78BFA, 0xFFFB7185, 0xFF38BDF8];
+    final result = await showDialog<TextOverlayItem>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModal) => AlertDialog(
+          backgroundColor: QCut.surface,
+          title: const Text('Добавить текст'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'Введите текст титра...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  for (final c in colors)
+                    GestureDetector(
+                      onTap: () => setModal(() => selectedColor = c),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: Color(c),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: selectedColor == c ? QCut.accent : QCut.line,
+                            width: selectedColor == c ? 3 : 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final txt = controller.text.trim();
+                if (txt.isEmpty) return;
+                final start = _playhead;
+                final end = math.min(
+                  math.max(3000, _project.durationMs),
+                  start + 3000,
+                );
+                Navigator.pop(
+                  context,
+                  TextOverlayItem(
+                    id: widget.storage.newId(),
+                    text: txt,
+                    startMs: start,
+                    endMs: math.max(start + 1000, end),
+                    colorValue: selectedColor,
+                  ),
+                );
+              },
+              child: const Text('Добавить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (!mounted || result == null) return;
+    _update(_project.copyWith(texts: [..._project.texts, result]));
+  }
+
   Future<void> _export() async {
     _pause();
     final settings = await Navigator.of(context).push<Project>(
@@ -365,11 +450,25 @@ class _EditorPageState extends State<EditorPage> {
     if (mounted && settings != null) _update(settings, history: false);
   }
 
+  void _openAiTools({String? category}) {
+    _pause();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ToolsPage(
+          initialCategory: category,
+          project: _project,
+          storage: widget.storage,
+          onApplyProject: (updated) => _update(updated),
+        ),
+      ),
+    );
+  }
+
   void _restore(List<Project> from, List<Project> to) {
     if (from.isEmpty) return;
     to.add(_project);
     final next = from.removeLast();
-    _update(_project.copyWith(clips: next.clips), history: false);
+    _update(next, history: false);
   }
 
   void _togglePanel(String panel) {
@@ -382,7 +481,7 @@ class _EditorPageState extends State<EditorPage> {
     final index = selected == null ? -1 : _project.clips.indexOf(selected);
     final splitAt = selected == null
         ? 0
-        : selected.inMs + _playhead - _startOf(index);
+        : selected.inMs + ((_playhead - _startOf(index)) * selected.speed).round();
     final canSplit =
         selected != null &&
         _core.canSplit(selected.inMs, selected.outMs, splitAt);
@@ -405,7 +504,7 @@ class _EditorPageState extends State<EditorPage> {
               tooltip: 'О проекте',
               visualDensity: VisualDensity.compact,
               onPressed: () => _message(
-                'Формат ${_project.format.label} · ${_project.resolution} · Локальный ИИ готов',
+                'Формат ${_project.format.label} · ${_project.resolution} · ${_project.clips.length} клип(ов)',
               ),
               icon: const Icon(Icons.help_outline, size: 19, color: QCut.dim),
             ),
@@ -548,8 +647,16 @@ class _EditorPageState extends State<EditorPage> {
               'Обрезать',
               selected == null ? null : () => _trim(selected),
             ),
-            _Tool(Icons.speed, 'Скорость', () => _message('Скорость 1.0x')),
-            _Tool(Icons.volume_up_outlined, 'Громкость', () => _message('Громкость 100%')),
+            _Tool(
+              Icons.speed,
+              'Скорость',
+              selected == null ? null : () => _togglePanel('speed'),
+            ),
+            _Tool(
+              Icons.volume_up_outlined,
+              'Громкость',
+              selected == null ? null : () => _togglePanel('volume'),
+            ),
             _Tool(Icons.palette_outlined, 'Цвет', () => _togglePanel('color')),
             _Tool(Icons.auto_awesome_motion, 'Фильтры', () => _togglePanel('filters')),
             _Tool(Icons.auto_fix_high, 'Эффекты', () => _togglePanel('effects')),
@@ -557,13 +664,7 @@ class _EditorPageState extends State<EditorPage> {
             _Tool(Icons.title, 'Текст', () => _togglePanel('text')),
             _Tool(Icons.diamond_outlined, 'Ключ. кадры', () => _togglePanel('keyframes')),
             _Tool(Icons.crop_free, 'Маски', () => _togglePanel('masks')),
-            _Tool(
-              Icons.psychology_outlined,
-              'ИИ',
-              () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const ToolsPage()),
-              ),
-            ),
+            _Tool(Icons.psychology_outlined, 'ИИ', () => _openAiTools()),
             _Tool(
               Icons.delete_outline,
               'Удалить',
@@ -578,7 +679,7 @@ class _EditorPageState extends State<EditorPage> {
   Widget _buildActivePanel() {
     return Container(
       color: QCut.surface,
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -598,16 +699,22 @@ class _EditorPageState extends State<EditorPage> {
                   'keyframes' => 'Ключевые кадры',
                   'masks' => 'Маски',
                   'text' => 'Текст и субтитры',
+                  'speed' => 'Скорость клипа',
+                  'volume' => 'Громкость клипа',
                   _ => 'Эффекты',
                 },
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
               const Spacer(),
+              if (_activePanel == 'color' || _activePanel == 'filters')
+                TextButton(
+                  onPressed: () => _update(
+                    _project.copyWith(color: const ColorSettings()),
+                  ),
+                  child: const Text('Сбросить', style: TextStyle(color: QCut.dim)),
+                ),
               TextButton(
-                onPressed: () {
-                  setState(() => _activePanel = null);
-                  _message('Настройки применены');
-                },
+                onPressed: () => setState(() => _activePanel = null),
                 child: const Text('Готово'),
               ),
             ],
@@ -619,7 +726,10 @@ class _EditorPageState extends State<EditorPage> {
             'transitions' => _buildTransitionsPanel(),
             'keyframes' => _buildKeyframesPanel(),
             'masks' => _buildMasksPanel(),
-            _ => _buildSimplePresetPanel(),
+            'speed' => _buildSpeedPanel(),
+            'volume' => _buildVolumePanel(),
+            'text' => _buildTextPanel(),
+            _ => _buildEffectsPanel(),
           },
         ],
       ),
@@ -628,6 +738,7 @@ class _EditorPageState extends State<EditorPage> {
 
   Widget _buildColorPanel() {
     final tabs = ['Основные', 'Кривые', 'HSL', 'Колёса'];
+    final c = _project.color;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -662,11 +773,42 @@ class _EditorPageState extends State<EditorPage> {
           ],
         ),
         const SizedBox(height: 8),
-        _SliderRow('Экспозиция', _exposure, -2, 2, (v) => setState(() => _exposure = v), isFloat: true),
-        _SliderRow('Контраст', _contrast, -50, 50, (v) => setState(() => _contrast = v)),
-        _SliderRow('Насыщенность', _saturation, -50, 50, (v) => setState(() => _saturation = v)),
-        _SliderRow('Температура', _temperature, -50, 50, (v) => setState(() => _temperature = v)),
-        _SliderRow('Оттенок', _tint, -50, 50, (v) => setState(() => _tint = v)),
+        _SliderRow(
+          'Экспозиция',
+          c.exposure,
+          -2,
+          2,
+          (v) => _update(_project.copyWith(color: c.copyWith(exposure: v)), history: false),
+          isFloat: true,
+        ),
+        _SliderRow(
+          'Контраст',
+          c.contrast,
+          -50,
+          50,
+          (v) => _update(_project.copyWith(color: c.copyWith(contrast: v)), history: false),
+        ),
+        _SliderRow(
+          'Насыщенность',
+          c.saturation,
+          -50,
+          50,
+          (v) => _update(_project.copyWith(color: c.copyWith(saturation: v)), history: false),
+        ),
+        _SliderRow(
+          'Температура',
+          c.temperature,
+          -50,
+          50,
+          (v) => _update(_project.copyWith(color: c.copyWith(temperature: v)), history: false),
+        ),
+        _SliderRow(
+          'Оттенок',
+          c.tint,
+          -50,
+          50,
+          (v) => _update(_project.copyWith(color: c.copyWith(tint: v)), history: false),
+        ),
       ],
     );
   }
@@ -678,7 +820,10 @@ class _EditorPageState extends State<EditorPage> {
       ('Пейзаж', const [Color(0xFF0EA5E9), Color(0xFF065F46)]),
       ('Ночь', const [Color(0xFF312E81), Color(0xFF0F172A)]),
       ('Аниме', const [Color(0xFFEC4899), Color(0xFF6366F1)]),
+      ('Ч/Б', const [Color(0xFF9CA3AF), Color(0xFF111827)]),
+      ('Винтаж', const [Color(0xFFD97706), Color(0xFF451A03)]),
     ];
+    final c = _project.color;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -690,9 +835,11 @@ class _EditorPageState extends State<EditorPage> {
             separatorBuilder: (_, _) => const SizedBox(width: 8),
             itemBuilder: (_, i) {
               final (name, colors) = filters[i];
-              final selected = _selectedFilter == name;
+              final selected = c.filter == name;
               return GestureDetector(
-                onTap: () => setState(() => _selectedFilter = name),
+                onTap: () => _update(
+                  _project.copyWith(color: c.copyWith(filter: name)),
+                ),
                 child: Column(
                   children: [
                     Container(
@@ -722,13 +869,19 @@ class _EditorPageState extends State<EditorPage> {
           ),
         ),
         const SizedBox(height: 6),
-        _SliderRow('Интенсивность', _filterIntensity, 0, 100, (v) => setState(() => _filterIntensity = v)),
+        _SliderRow(
+          'Интенсивность',
+          c.filterIntensity,
+          0,
+          100,
+          (v) => _update(_project.copyWith(color: c.copyWith(filterIntensity: v)), history: false),
+        ),
       ],
     );
   }
 
   Widget _buildTransitionsPanel() {
-    final items = ['Нет', 'Растворение', 'Сдвиг', 'Зум', 'Размытие', 'Свет', 'Глитч', 'Вытеснение'];
+    final items = ['Нет', 'Растворение', 'Сдвиг', 'Зум', 'Размытие', 'Свет', 'Вытеснение'];
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -739,20 +892,174 @@ class _EditorPageState extends State<EditorPage> {
             for (final item in items)
               ChoiceChip(
                 label: Text(item),
-                selected: _selectedTransition == item,
-                onSelected: (_) => setState(() => _selectedTransition = item),
+                selected: _project.transition == item,
+                onSelected: (_) => _update(_project.copyWith(transition: item)),
               ),
           ],
         ),
         const SizedBox(height: 6),
         _SliderRow(
           'Длительность (с)',
-          _transitionDuration,
+          _project.transitionDuration,
           0.1,
           2.0,
-          (v) => setState(() => _transitionDuration = v),
+          (v) => _update(_project.copyWith(transitionDuration: v), history: false),
           isFloat: true,
         ),
+      ],
+    );
+  }
+
+  Widget _buildEffectsPanel() {
+    final tabs = ['Ввод', 'Вывод', 'Комбо'];
+    final items = ['Нет', 'Затемнение', 'Свечение', 'Размытие', 'Раскачивание', 'Ретро VHS'];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            for (var i = 0; i < tabs.length; i++)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                    label: Center(child: Text(tabs[i])),
+                    selected: _effectTab == i,
+                    onSelected: (_) => setState(() => _effectTab = i),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final item in items)
+              ChoiceChip(
+                label: Text(item),
+                selected: _project.effect == item,
+                onSelected: (_) => _update(_project.copyWith(effect: item)),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSpeedPanel() {
+    final clip = _selectedClip;
+    if (clip == null) return const Text('Выберите клип');
+    final speeds = [0.25, 0.5, 1.0, 1.5, 2.0];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            for (final s in speeds)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                    label: Center(child: Text('${s}x')),
+                    selected: (clip.speed - s).abs() < 0.05,
+                    onSelected: (_) => _replace(clip, [clip.copyWith(speed: s)]),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Длительность клипа: ${formatTime(clip.durationMs, tenths: true)}',
+          style: QCut.mono,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVolumePanel() {
+    final clip = _selectedClip;
+    if (clip == null) return const Text('Выберите клип');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _SliderRow(
+          'Громкость %',
+          clip.volume * 100,
+          0,
+          100,
+          (v) => _replace(clip, [clip.copyWith(volume: v / 100.0)]),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _replace(clip, [clip.copyWith(volume: 0.0)]),
+              icon: const Icon(Icons.volume_off, size: 18),
+              label: const Text('Без звука'),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              onPressed: () => _replace(clip, [clip.copyWith(volume: 1.0)]),
+              icon: const Icon(Icons.volume_up, size: 18),
+              label: const Text('100%'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTextPanel() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _addTextDialog,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Добавить текст'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _openAiTools(category: 'Текст'),
+                icon: const Icon(Icons.closed_caption, size: 18),
+                label: const Text('Автосубтитры'),
+              ),
+            ),
+          ],
+        ),
+        if (_project.texts.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _project.texts.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, i) {
+                final t = _project.texts[i];
+                return Chip(
+                  label: Text(
+                    t.text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onDeleted: () {
+                    final next = _project.texts.toList()..removeAt(i);
+                    _update(_project.copyWith(texts: next));
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -819,12 +1126,12 @@ class _EditorPageState extends State<EditorPage> {
               padding: const EdgeInsets.symmetric(horizontal: 3),
               child: QCard(
                 padding: const EdgeInsets.symmetric(vertical: 10),
-                borderColor: _selectedMask == name ? QCut.accent : QCut.line,
-                color: _selectedMask == name ? QCut.accent.withValues(alpha: 0.16) : QCut.raised,
-                onTap: () => setState(() => _selectedMask = name),
+                borderColor: _project.mask == name ? QCut.accent : QCut.line,
+                color: _project.mask == name ? QCut.accent.withValues(alpha: 0.16) : QCut.raised,
+                onTap: () => _update(_project.copyWith(mask: name)),
                 child: Column(
                   children: [
-                    Icon(icon, size: 20, color: _selectedMask == name ? QCut.accentSoft : QCut.ink),
+                    Icon(icon, size: 20, color: _project.mask == name ? QCut.accentSoft : QCut.ink),
                     const SizedBox(height: 4),
                     Text(name, style: const TextStyle(fontSize: 11)),
                   ],
@@ -836,34 +1143,16 @@ class _EditorPageState extends State<EditorPage> {
     );
   }
 
-  Widget _buildSimplePresetPanel() {
-    final presets = _activePanel == 'text'
-        ? ['Заголовок', 'Субтитры (ИИ)', 'Неон', 'Минимал']
-        : ['Свечение', 'Кино-блик', 'Размытие фона', 'Ретро VHS'];
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final p in presets)
-          ActionChip(
-            avatar: Icon(
-              _activePanel == 'text' ? Icons.title : Icons.auto_fix_high,
-              size: 16,
-              color: QCut.accentSoft,
-            ),
-            label: Text(p),
-            onPressed: () => _message('Добавлено на таймлайн: $p'),
-          ),
-      ],
-    );
-  }
-
   Widget _preview() {
     final index = _indexAt(_playhead);
     final clip = index >= 0 ? _project.clips[index] : null;
     final player = _player;
-    final Widget content;
-    if (clip?.isImage ?? false) {
+    Widget content;
+    if (_hiddenTracks.contains('video')) {
+      content = const Center(
+        child: Text('Видео-дорожка скрыта', style: TextStyle(color: QCut.dim)),
+      );
+    } else if (clip?.isImage ?? false) {
       content = Image.file(
         widget.storage.media(clip!.file),
         fit: BoxFit.contain,
@@ -900,6 +1189,68 @@ class _EditorPageState extends State<EditorPage> {
       );
     }
 
+    // Применяем цветокоррекцию, фильтры и эффекты в реальном времени!
+    final fxVisible = !_hiddenTracks.contains('fx');
+    if (fxVisible && clip != null) {
+      if (!_project.color.isNeutral) {
+        content = ColorFiltered(
+          colorFilter: ColorFilter.matrix(buildColorMatrix(_project.color)),
+          child: content,
+        );
+      }
+
+      if (_project.effect == 'Размытие') {
+        content = ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+          child: content,
+        );
+      } else if (_project.effect == 'Затемнение') {
+        content = ColorFiltered(
+          colorFilter: ColorFilter.mode(
+            Colors.black.withValues(alpha: 0.35),
+            BlendMode.darken,
+          ),
+          child: content,
+        );
+      } else if (_project.effect == 'Свечение') {
+        content = ColorFiltered(
+          colorFilter: ColorFilter.mode(
+            QCut.accent.withValues(alpha: 0.2),
+            BlendMode.screen,
+          ),
+          child: content,
+        );
+      } else if (_project.effect == 'Раскачивание') {
+        final angle = math.sin(_playhead * 0.012) * 0.035;
+        content = Transform.rotate(angle: angle, child: content);
+      } else if (_project.effect == 'Ретро VHS') {
+        content = ColorFiltered(
+          colorFilter: ColorFilter.mode(
+            const Color(0xFF9333EA).withValues(alpha: 0.16),
+            BlendMode.colorDodge,
+          ),
+          child: content,
+        );
+      }
+
+      // Применяем маску, если выбрана
+      if (_project.mask == 'Круг') {
+        content = ClipOval(child: content);
+      } else if (_project.mask == 'Прямоуг.') {
+        content = ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: content,
+        );
+      }
+    }
+
+    // Активные текстовые титры и субтитры на текущий момент времени
+    final activeTexts = _hiddenTracks.contains('text')
+        ? const <TextOverlayItem>[]
+        : _project.texts
+            .where((t) => _playhead >= t.startMs && _playhead <= t.endMs)
+            .toList();
+
     return ColoredBox(
       color: QCut.stage,
       child: Stack(
@@ -918,7 +1269,44 @@ class _EditorPageState extends State<EditorPage> {
                     color: Colors.black,
                     border: Border.all(color: QCut.line.withValues(alpha: 0.6)),
                   ),
-                  child: content,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      content,
+                      if (activeTexts.isNotEmpty)
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          bottom: 18,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final t in activeTexts)
+                                Container(
+                                  margin: const EdgeInsets.only(top: 4),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.55),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    t.text,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: Color(t.colorValue),
+                                      fontSize: t.isSubtitle ? 14 : 18,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               );
             },
@@ -940,9 +1328,7 @@ class _EditorPageState extends State<EditorPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       _MiniPreviewBtn(Icons.title, 'Текст', () => _togglePanel('text')),
-                      _MiniPreviewBtn(Icons.subtitles_outlined, 'Субтитры', () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(builder: (_) => const ToolsPage()),
-                      )),
+                      _MiniPreviewBtn(Icons.subtitles_outlined, 'Субтитры (ИИ)', () => _openAiTools(category: 'Текст')),
                       _MiniPreviewBtn(Icons.auto_fix_high, 'Эффекты', () => _togglePanel('effects')),
                       _MiniPreviewBtn(Icons.palette_outlined, 'Цвет', () => _togglePanel('color')),
                     ],
@@ -1084,7 +1470,9 @@ class _EditorPageState extends State<EditorPage> {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                             child: Text(
-                              clip.name,
+                              clip.speed == 1.0
+                                  ? clip.name
+                                  : '${clip.speed}x · ${clip.name}',
                               overflow: TextOverflow.ellipsis,
                               maxLines: 1,
                               style: const TextStyle(fontSize: 10),
@@ -1109,6 +1497,15 @@ class _EditorPageState extends State<EditorPage> {
         ((box.maxWidth - origin) / _zoom).ceil(),
       );
 
+      final textSummary = _project.texts.isEmpty
+          ? 'Т  Нажмите, чтобы добавить текст или субтитры'
+          : 'Т  ${_project.texts.map((t) => t.text).join(' · ')}';
+      final fxSummary = _project.effect != 'Нет'
+          ? '✦  Эффект: ${_project.effect}'
+          : _project.color.filter != 'Оригинал'
+          ? '✦  Фильтр: ${_project.color.filter}'
+          : '✦  Эффекты и фильтры';
+
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
         onHorizontalDragStart: (_) => _pause(),
@@ -1128,7 +1525,6 @@ class _EditorPageState extends State<EditorPage> {
           child: Stack(
             clipBehavior: Clip.hardEdge,
             children: [
-              // Шкала времени
               for (var tick = firstTick; tick <= lastTick; tick++)
                 Positioned(
                   left: origin + tick * _zoom,
@@ -1141,8 +1537,6 @@ class _EditorPageState extends State<EditorPage> {
                 right: 0,
                 child: Divider(height: 1),
               ),
-
-              // Видео клипы
               ...tiles,
               if (end > trackAreaLeft - 40 && end < box.maxWidth)
                 Positioned(
@@ -1163,8 +1557,6 @@ class _EditorPageState extends State<EditorPage> {
                     ),
                   ),
                 ),
-
-              // Вспомогательные дорожки: Текст, Эффекты, Аудио
               Positioned(
                 top: 80,
                 left: trackAreaLeft + 6,
@@ -1180,11 +1572,11 @@ class _EditorPageState extends State<EditorPage> {
                       borderRadius: QCut.radiusSm,
                       border: Border.all(color: QCut.textTrack),
                     ),
-                    child: const Text(
-                      'Т  Нажмите, чтобы добавить текст или субтитры',
+                    child: Text(
+                      textSummary,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: QCut.ink),
+                      style: const TextStyle(fontSize: 11, color: QCut.ink),
                     ),
                   ),
                 ),
@@ -1195,7 +1587,7 @@ class _EditorPageState extends State<EditorPage> {
                 right: 48,
                 height: 26,
                 child: GestureDetector(
-                  onTap: () => _togglePanel('effects'),
+                  onTap: () => _togglePanel('filters'),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     alignment: Alignment.centerLeft,
@@ -1204,11 +1596,11 @@ class _EditorPageState extends State<EditorPage> {
                       borderRadius: QCut.radiusSm,
                       border: Border.all(color: QCut.fxTrack.withValues(alpha: 0.7)),
                     ),
-                    child: const Text(
-                      '✦  Эффекты и фильтры',
+                    child: Text(
+                      fxSummary,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: QCut.accentSoft),
+                      style: const TextStyle(fontSize: 11, color: QCut.accentSoft),
                     ),
                   ),
                 ),
@@ -1218,17 +1610,18 @@ class _EditorPageState extends State<EditorPage> {
                 left: trackAreaLeft + 6,
                 right: 16,
                 height: 30,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: QCut.audioTrack.withValues(alpha: 0.22),
-                    borderRadius: QCut.radiusSm,
-                    border: Border.all(color: QCut.audioTrack.withValues(alpha: 0.65)),
+                child: GestureDetector(
+                  onTap: () => _togglePanel('volume'),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: QCut.audioTrack.withValues(alpha: 0.22),
+                      borderRadius: QCut.radiusSm,
+                      border: Border.all(color: QCut.audioTrack.withValues(alpha: 0.65)),
+                    ),
+                    child: CustomPaint(painter: _MiniAudioWavePainter()),
                   ),
-                  child: CustomPaint(painter: _MiniAudioWavePainter()),
                 ),
               ),
-
-              // Левая колонка управления дорожками (глаз / замок)
               Positioned(
                 left: 0,
                 top: 24,
@@ -1246,8 +1639,6 @@ class _EditorPageState extends State<EditorPage> {
                   ),
                 ),
               ),
-
-              // Вертикальный Playhead
               Positioned(
                 left: playheadX,
                 top: 18,
@@ -1268,8 +1659,6 @@ class _EditorPageState extends State<EditorPage> {
                   ),
                 ),
               ),
-
-              // Зум
               Positioned(
                 bottom: 2,
                 right: 4,
@@ -1314,9 +1703,14 @@ class _EditorPageState extends State<EditorPage> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           GestureDetector(
-            onTap: () => setState(() {
-              hidden ? _hiddenTracks.remove(id) : _hiddenTracks.add(id);
-            }),
+            onTap: () {
+              setState(() {
+                hidden ? _hiddenTracks.remove(id) : _hiddenTracks.add(id);
+              });
+              if (id == 'audio' && _selectedClip != null) {
+                unawaited(_applyPlayerSettings(_selectedClip!));
+              }
+            },
             child: Icon(
               hidden ? Icons.visibility_off : Icons.visibility,
               size: 14,

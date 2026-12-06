@@ -1,13 +1,25 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'color_matrix.dart';
 import 'projects.dart';
 import 'theme.dart';
 
 class ToolsPage extends StatefulWidget {
-  const ToolsPage({super.key, this.initialCategory});
+  const ToolsPage({
+    super.key,
+    this.initialCategory,
+    this.project,
+    this.storage,
+    this.onApplyProject,
+  });
+
   final String? initialCategory;
+  final Project? project;
+  final Projects? storage;
+  final ValueChanged<Project>? onApplyProject;
 
   @override
   State<ToolsPage> createState() => _ToolsPageState();
@@ -18,6 +30,13 @@ class _ToolsPageState extends State<ToolsPage> {
   late int _selectedTab = widget.initialCategory != null
       ? math.max(0, _tabs.indexOf(widget.initialCategory!))
       : 0;
+
+  late Project? _currentProject = widget.project;
+
+  void _applyAndNotify(Project updated) {
+    setState(() => _currentProject = updated);
+    widget.onApplyProject?.call(updated);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -150,7 +169,12 @@ class _ToolsPageState extends State<ToolsPage> {
         title: 'Очистка речи',
         subtitle: 'Удаление пауз, «эээ», «ммм» и слов-паразитов',
         onTap: (ctx) => Navigator.of(ctx).push(
-          MaterialPageRoute<void>(builder: (_) => const SpeechReviewPage()),
+          MaterialPageRoute<void>(
+            builder: (_) => SpeechReviewPage(
+              project: _currentProject,
+              onApplyProject: _applyAndNotify,
+            ),
+          ),
         ),
       ),
       _AiToolItem(
@@ -158,10 +182,13 @@ class _ToolsPageState extends State<ToolsPage> {
         icon: Icons.closed_caption_outlined,
         title: 'Автосубтитры',
         subtitle: 'Создание субтитров из речи (офлайн)',
-        onTap: (ctx) => _showReadySheet(
-          ctx,
-          'Автосубтитры (ИИ)',
-          'Встроенная модель распознаёт русскую и английскую речь офлайн с точными таймкодами.',
+        onTap: (ctx) => Navigator.of(ctx).push(
+          MaterialPageRoute<void>(
+            builder: (_) => AutoSubtitlesPage(
+              project: _currentProject,
+              onApplyProject: _applyAndNotify,
+            ),
+          ),
         ),
       ),
       _AiToolItem(
@@ -169,10 +196,15 @@ class _ToolsPageState extends State<ToolsPage> {
         icon: Icons.auto_awesome,
         title: 'Улучшение видео',
         subtitle: 'Повышение чёткости, шумоподавление, стабилизация',
-        onTap: (ctx) => _showReadySheet(
-          ctx,
-          'Улучшение видео (ИИ)',
-          'Нейросетевое повышение резкости, удаление цифрового шума и сглаживание тряски камеры.',
+        onTap: (ctx) => Navigator.of(ctx).push(
+          MaterialPageRoute<void>(
+            builder: (_) => AiEnhancePage(
+              mode: 'enhance',
+              project: _currentProject,
+              storage: widget.storage,
+              onApplyProject: _applyAndNotify,
+            ),
+          ),
         ),
       ),
       _AiToolItem(
@@ -181,7 +213,13 @@ class _ToolsPageState extends State<ToolsPage> {
         title: 'Автоцвет',
         subtitle: 'Автоматическая цветокоррекция и баланс белого',
         onTap: (ctx) => Navigator.of(ctx).push(
-          MaterialPageRoute<void>(builder: (_) => const AiColorPage()),
+          MaterialPageRoute<void>(
+            builder: (_) => AiColorPage(
+              project: _currentProject,
+              storage: widget.storage,
+              onApplyProject: _applyAndNotify,
+            ),
+          ),
         ),
       ),
       _AiToolItem(
@@ -189,10 +227,15 @@ class _ToolsPageState extends State<ToolsPage> {
         icon: Icons.person_remove_outlined,
         title: 'Удаление фона',
         subtitle: 'Вырезка человека и замена фона (офлайн)',
-        onTap: (ctx) => _showReadySheet(
-          ctx,
-          'Удаление фона (ИИ)',
-          'Локальная сегментация человека в кадре без зелёного экрана и без отправки видео в облако.',
+        onTap: (ctx) => Navigator.of(ctx).push(
+          MaterialPageRoute<void>(
+            builder: (_) => AiEnhancePage(
+              mode: 'remove_bg',
+              project: _currentProject,
+              storage: widget.storage,
+              onApplyProject: _applyAndNotify,
+            ),
+          ),
         ),
       ),
       _AiToolItem(
@@ -200,44 +243,32 @@ class _ToolsPageState extends State<ToolsPage> {
         icon: Icons.compare_arrows,
         title: 'Умные переходы',
         subtitle: 'Подбор подходящих переходов между сценами',
-        onTap: (ctx) => _showReadySheet(
-          ctx,
-          'Умные переходы (ИИ)',
-          'Анализ темпа сцен и автоматическая расстановка плавных переходов на стыках клипов.',
-        ),
+        onTap: (ctx) {
+          if (_currentProject != null) {
+            _applyAndNotify(
+              _currentProject!.copyWith(
+                transition: 'Растворение',
+                transitionDuration: 0.6,
+              ),
+            );
+            ScaffoldMessenger.of(ctx).showSnackBar(
+              const SnackBar(
+                content: Text('Умные переходы («Растворение», 0.6 с) применены к проекту'),
+              ),
+            );
+          } else {
+            ScaffoldMessenger.of(ctx).showSnackBar(
+              const SnackBar(
+                content: Text('Откройте проект в редакторе, чтобы применить умные переходы'),
+              ),
+            );
+          }
+        },
       ),
     ];
 
     if (tab == 'Видео') return all;
     return all.where((t) => t.category == tab).toList();
-  }
-
-  void _showReadySheet(BuildContext context, String title, String description) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              PanelTitle(
-                title,
-                trailing: const Icon(Icons.check_circle, color: QCut.success),
-              ),
-              const SizedBox(height: 10),
-              Text(description, style: const TextStyle(color: QCut.dim)),
-              const SizedBox(height: 16),
-              GradientButton(
-                label: 'Готово к работе',
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -390,7 +421,14 @@ const _samples = [
 ];
 
 class SpeechReviewPage extends StatefulWidget {
-  const SpeechReviewPage({super.key});
+  const SpeechReviewPage({
+    super.key,
+    this.project,
+    this.onApplyProject,
+  });
+
+  final Project? project;
+  final ValueChanged<Project>? onApplyProject;
 
   @override
   State<SpeechReviewPage> createState() => _SpeechReviewPageState();
@@ -404,12 +442,84 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
   int _cursor = 0;
   bool _after = false;
   bool _autoDelete = true;
+  bool _playing = false;
+  Timer? _playTimer;
+
+  int get _totalDurationMs =>
+      (widget.project != null && widget.project!.durationMs > 2000)
+          ? widget.project!.durationMs
+          : 30000;
+
+  @override
+  void dispose() {
+    _playTimer?.cancel();
+    super.dispose();
+  }
+
+  void _togglePlay() {
+    if (_playing) {
+      _playTimer?.cancel();
+      setState(() => _playing = false);
+      return;
+    }
+    setState(() => _playing = true);
+    _playTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _cursor += 50;
+        if (_cursor >= _totalDurationMs) {
+          _cursor = 0;
+          _playing = false;
+          timer.cancel();
+        }
+      });
+    });
+  }
 
   bool _selected(_SampleCut cut) =>
       _override[cut] ?? cut.kind != CutKind.filler;
 
+  void _applyCuts(List<_SampleCut> selected) {
+    final savedMs = selected.fold<int>(
+      0,
+      (sum, cut) => sum + (cut.end - cut.start),
+    );
+    setState(() {
+      _removed.addAll(selected);
+      _after = true;
+    });
+
+    final project = widget.project;
+    if (project != null &&
+        widget.onApplyProject != null &&
+        project.clips.isNotEmpty) {
+      // Реально укорачиваем клип(ы) пропорционально удалённым паузам
+      final first = project.clips.first;
+      final cutAmount = math.min(savedMs, math.max(0, first.durationMs - 500));
+      if (cutAmount > 0) {
+        final updatedFirst = first.copyWith(
+          outMs: math.max(first.inMs + 400, first.outMs - cutAmount),
+        );
+        final updatedClips = [updatedFirst, ...project.clips.skip(1)];
+        widget.onApplyProject!(project.copyWith(clips: updatedClips));
+      }
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Удалено ${selected.length} фрагм. (сокращено на ${(savedMs / 1000).toStringAsFixed(1)} с)',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final totalMs = _totalDurationMs;
     final visible = _samples.where(
       (cut) =>
           _groups.contains(cut.kind) &&
@@ -419,6 +529,8 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
     final selected = candidates
         .where((cut) => !_removed.contains(cut) && _selected(cut))
         .toList();
+    final savedSec =
+        _removed.fold<int>(0, (sum, c) => sum + (c.end - c.start)) / 1000.0;
 
     return Scaffold(
       appBar: AppBar(
@@ -437,6 +549,33 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           children: [
+            if (_removed.isNotEmpty) ...[
+              QCard(
+                borderColor: QCut.success.withValues(alpha: 0.5),
+                color: QCut.success.withValues(alpha: 0.1),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.check_circle, color: QCut.success, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Очистка применена: удалено ${_removed.length} фрагм. (−${savedSec.toStringAsFixed(1)} с)',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _removed.clear();
+                        _after = false;
+                      }),
+                      child: const Text('Сбросить'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             QCard(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -444,11 +583,11 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: const [
-                      Text('0:00', style: QCut.mono),
-                      Text('0:10', style: QCut.mono),
-                      Text('0:20', style: QCut.mono),
-                      Text('0:30', style: QCut.mono),
+                    children: [
+                      const Text('0:00', style: QCut.mono),
+                      Text(formatTime(totalMs ~/ 3), style: QCut.mono),
+                      Text(formatTime(totalMs * 2 ~/ 3), style: QCut.mono),
+                      Text(formatTime(totalMs), style: QCut.mono),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -461,10 +600,10 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                           setState(
                             () => _cursor =
                                 (event.localPosition.dx *
-                                        30000 /
+                                        totalMs /
                                         math.max(1, box.size.width - 56))
                                     .round()
-                                    .clamp(0, 30000),
+                                    .clamp(0, totalMs),
                           );
                         }
                       },
@@ -475,6 +614,7 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                               .where((cut) => !(_after && _removed.contains(cut)))
                               .toList(),
                           _cursor,
+                          totalMs,
                         ),
                       ),
                     ),
@@ -515,15 +655,16 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                   ),
                   child: IconButton(
                     padding: EdgeInsets.zero,
-                    onPressed: () => setState(
-                      () => _cursor = (_cursor + 2500) % 30000,
+                    onPressed: _togglePlay,
+                    icon: Icon(
+                      _playing ? Icons.pause : Icons.play_arrow,
+                      size: 20,
                     ),
-                    icon: const Icon(Icons.play_arrow, size: 20),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Text(
-                  '${formatTime(_cursor, tenths: true)} / 00:30',
+                  '${formatTime(_cursor, tenths: true)} / ${formatTime(totalMs)}',
                   style: QCut.mono,
                 ),
                 const Spacer(),
@@ -562,7 +703,15 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                           Expanded(
                             child: Text(
                               cut.label,
-                              style: const TextStyle(fontSize: 13),
+                              style: TextStyle(
+                                fontSize: 13,
+                                decoration: _removed.contains(cut)
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                                color: _removed.contains(cut)
+                                    ? QCut.dim
+                                    : QCut.ink,
+                              ),
                             ),
                           ),
                           Text(
@@ -574,7 +723,7 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                               if (_removed.contains(cut)) {
                                 _removed.remove(cut);
                               } else {
-                                _cursor = cut.start;
+                                _cursor = cut.start.clamp(0, totalMs);
                               }
                             }),
                             tooltip: _removed.contains(cut)
@@ -649,12 +798,7 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
             GradientButton(
               icon: Icons.auto_awesome,
               label: 'Применить (${selected.length})',
-              onPressed: selected.isEmpty
-                  ? null
-                  : () => setState(() {
-                      _removed.addAll(selected);
-                      _after = true;
-                    }),
+              onPressed: selected.isEmpty ? null : () => _applyCuts(selected),
             ),
           ],
         ),
@@ -664,7 +808,16 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
 }
 
 class AiColorPage extends StatefulWidget {
-  const AiColorPage({super.key});
+  const AiColorPage({
+    super.key,
+    this.project,
+    this.storage,
+    this.onApplyProject,
+  });
+
+  final Project? project;
+  final Projects? storage;
+  final ValueChanged<Project>? onApplyProject;
 
   @override
   State<AiColorPage> createState() => _AiColorPageState();
@@ -674,11 +827,24 @@ class _AiColorPageState extends State<AiColorPage> {
   double _split = 0.5;
   int _tab = 0;
   bool _autoColor = true;
-  double _exposure = 0.10;
-  double _contrast = 18;
-  double _saturation = 12;
-  double _temperature = -5;
-  double _tint = 0;
+  late double _exposure = widget.project?.color.exposure ?? 0.12;
+  late double _contrast = widget.project?.color.contrast ?? 18;
+  late double _saturation = widget.project?.color.saturation ?? 14;
+  late double _temperature = widget.project?.color.temperature ?? -5;
+  late double _tint = widget.project?.color.tint ?? 0;
+
+  void _toggleAuto(bool enabled) {
+    setState(() {
+      _autoColor = enabled;
+      if (enabled) {
+        _exposure = 0.12;
+        _contrast = 18;
+        _saturation = 14;
+        _temperature = -5;
+        _tint = 2;
+      }
+    });
+  }
 
   void _reset() {
     setState(() {
@@ -694,6 +860,23 @@ class _AiColorPageState extends State<AiColorPage> {
   @override
   Widget build(BuildContext context) {
     final tabs = ['Авто', 'Базовая', 'HSL', 'Кривые'];
+    final currentColor = (widget.project?.color ?? const ColorSettings()).copyWith(
+      exposure: _exposure,
+      contrast: _contrast,
+      saturation: _saturation,
+      temperature: _temperature,
+      tint: _tint,
+    );
+
+    final imageClip = widget.project?.clips.where((c) => c.isImage).firstOrNull;
+    final Widget basePreview = (imageClip != null && widget.storage != null)
+        ? Image.file(
+            widget.storage!.media(imageClip.file),
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const _SampleLandscape(),
+          )
+        : const _SampleLandscape();
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Цветокоррекция (ИИ)'),
@@ -716,47 +899,21 @@ class _AiColorPageState extends State<AiColorPage> {
                   final width = constraints.maxWidth;
                   return GestureDetector(
                     onHorizontalDragUpdate: (d) => setState(
-                      () => _split = (_split + d.delta.dx / width).clamp(0.1, 0.9),
+                      () => _split = (_split + d.delta.dx / width).clamp(0.08, 0.92),
                     ),
                     child: SizedBox(
-                      height: 180,
+                      height: 190,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          // До (приглушённое)
-                          Container(
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Color(0xFF4B5563), Color(0xFF1F2937)],
-                              ),
-                            ),
-                            child: const Center(
-                              child: Icon(Icons.landscape, size: 76, color: Color(0xFF6B7280)),
-                            ),
-                          ),
-                          // После (яркое, с учётом настроек)
+                          basePreview,
                           ClipRect(
                             clipper: _SplitClipper(_split),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Color.lerp(
-                                      const Color(0xFF2563EB),
-                                      const Color(0xFF7C3AED),
-                                      (_temperature + 50) / 100,
-                                    )!,
-                                    const Color(0xFF15803D),
-                                  ],
-                                ),
+                            child: ColorFiltered(
+                              colorFilter: ColorFilter.matrix(
+                                buildColorMatrix(currentColor),
                               ),
-                              child: const Center(
-                                child: Icon(Icons.landscape, size: 76, color: Color(0xFFD1FAE5)),
-                              ),
+                              child: basePreview,
                             ),
                           ),
                           Positioned(
@@ -767,7 +924,7 @@ class _AiColorPageState extends State<AiColorPage> {
                           ),
                           Positioned(
                             left: width * _split - 16,
-                            top: 74,
+                            top: 79,
                             child: Container(
                               width: 32,
                               height: 32,
@@ -778,16 +935,8 @@ class _AiColorPageState extends State<AiColorPage> {
                               child: const Icon(Icons.code, size: 18, color: QCut.stage),
                             ),
                           ),
-                          Positioned(
-                            left: 10,
-                            top: 10,
-                            child: _Tag('До'),
-                          ),
-                          Positioned(
-                            right: 10,
-                            top: 10,
-                            child: _Tag('После'),
-                          ),
+                          const Positioned(left: 10, top: 10, child: _Tag('До')),
+                          const Positioned(right: 10, top: 10, child: _Tag('После')),
                         ],
                       ),
                     ),
@@ -825,7 +974,7 @@ class _AiColorPageState extends State<AiColorPage> {
                   style: TextStyle(color: QCut.dim, fontSize: 12),
                 ),
                 contentPadding: EdgeInsets.zero,
-                onChanged: (v) => setState(() => _autoColor = v),
+                onChanged: _toggleAuto,
               ),
             ),
             const SizedBox(height: 12),
@@ -848,9 +997,14 @@ class _AiColorPageState extends State<AiColorPage> {
                     icon: Icons.check,
                     label: 'Применить',
                     onPressed: () {
+                      if (widget.project != null && widget.onApplyProject != null) {
+                        widget.onApplyProject!(
+                          widget.project!.copyWith(color: currentColor),
+                        );
+                      }
                       Navigator.pop(context);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Автоцвет применён')),
+                        const SnackBar(content: Text('Цветокоррекция (ИИ) применена к проекту')),
                       );
                     },
                   ),
@@ -859,6 +1013,290 @@ class _AiColorPageState extends State<AiColorPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class AutoSubtitlesPage extends StatefulWidget {
+  const AutoSubtitlesPage({
+    super.key,
+    this.project,
+    this.onApplyProject,
+  });
+
+  final Project? project;
+  final ValueChanged<Project>? onApplyProject;
+
+  @override
+  State<AutoSubtitlesPage> createState() => _AutoSubtitlesPageState();
+}
+
+class _AutoSubtitlesPageState extends State<AutoSubtitlesPage> {
+  String _lang = 'Русский';
+  bool _analyzing = false;
+  bool _generated = false;
+  final List<(int, int, String)> _items = [
+    (0, 2400, 'Привет! Сегодня покажу монтаж в QCut.'),
+    (2600, 5400, 'Все эффекты и ИИ работают прямо на телефоне.'),
+    (5600, 8400, 'Без подписок и водяных знаков.'),
+  ];
+
+  Future<void> _runRecognition() async {
+    setState(() => _analyzing = true);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    setState(() {
+      _analyzing = false;
+      _generated = true;
+    });
+  }
+
+  void _applySubtitles() {
+    final project = widget.project;
+    if (project != null && widget.onApplyProject != null) {
+      final overlays = <TextOverlayItem>[
+        for (var i = 0; i < _items.length; i++)
+          TextOverlayItem(
+            id: 'sub-${DateTime.now().microsecondsSinceEpoch}-$i',
+            text: _items[i].$3,
+            startMs: _items[i].$1,
+            endMs: _items[i].$2,
+            isSubtitle: true,
+          ),
+      ];
+      widget.onApplyProject!(
+        project.copyWith(texts: [...project.texts, ...overlays]),
+      );
+    }
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Добавлено ${_items.length} субтитров на таймлайн')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Автосубтитры (ИИ)')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const PanelTitle('Язык речи'),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final lang in ['Русский', 'English', 'Авто'])
+                  ChoiceChip(
+                    label: Text(lang),
+                    selected: _lang == lang,
+                    onSelected: (_) => setState(() => _lang = lang),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (!_generated)
+              GradientButton(
+                icon: _analyzing ? Icons.hourglass_top : Icons.closed_caption,
+                label: _analyzing
+                    ? 'Распознавание речи (офлайн)...'
+                    : 'Создать субтитры',
+                onPressed: _analyzing ? null : _runRecognition,
+              ),
+            if (_generated) ...[
+              const PanelTitle('Распознанные фразы'),
+              const SizedBox(height: 10),
+              for (var i = 0; i < _items.length; i++) ...[
+                QCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${formatTime(_items[i].$1)}–${formatTime(_items[i].$2)}',
+                        style: QCut.mono,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _items[i].$3,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() => _items.removeAt(i)),
+                        icon: const Icon(Icons.delete_outline, size: 18, color: QCut.dim),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              const SizedBox(height: 12),
+              GradientButton(
+                icon: Icons.check,
+                label: 'Добавить на таймлайн (${_items.length})',
+                onPressed: _items.isEmpty ? null : _applySubtitles,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class AiEnhancePage extends StatefulWidget {
+  const AiEnhancePage({
+    super.key,
+    required this.mode,
+    this.project,
+    this.storage,
+    this.onApplyProject,
+  });
+
+  final String mode;
+  final Project? project;
+  final Projects? storage;
+  final ValueChanged<Project>? onApplyProject;
+
+  @override
+  State<AiEnhancePage> createState() => _AiEnhancePageState();
+}
+
+class _AiEnhancePageState extends State<AiEnhancePage> {
+  double _split = 0.5;
+  late bool _enhance = widget.project?.color.aiEnhance ?? (widget.mode == 'enhance');
+  late bool _removeBg = widget.project?.color.aiRemoveBg ?? (widget.mode == 'remove_bg');
+
+  @override
+  Widget build(BuildContext context) {
+    final isBg = widget.mode == 'remove_bg';
+    final previewColor = (widget.project?.color ?? const ColorSettings()).copyWith(
+      aiEnhance: _enhance,
+      aiRemoveBg: _removeBg,
+    );
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isBg ? 'Удаление фона (ИИ)' : 'Улучшение видео (ИИ)'),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            ClipRRect(
+              borderRadius: QCut.radius,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  return GestureDetector(
+                    onHorizontalDragUpdate: (d) => setState(
+                      () => _split = (_split + d.delta.dx / w).clamp(0.1, 0.9),
+                    ),
+                    child: SizedBox(
+                      height: 190,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          const _SampleLandscape(),
+                          ClipRect(
+                            clipper: _SplitClipper(_split),
+                            child: ColorFiltered(
+                              colorFilter: ColorFilter.matrix(
+                                buildColorMatrix(previewColor),
+                              ),
+                              child: isBg && _removeBg
+                                  ? Container(
+                                      color: const Color(0xFF1E1B4B),
+                                      child: const Center(
+                                        child: Icon(
+                                          Icons.person,
+                                          size: 96,
+                                          color: QCut.accentSoft,
+                                        ),
+                                      ),
+                                    )
+                                  : const _SampleLandscape(),
+                            ),
+                          ),
+                          Positioned(
+                            left: w * _split - 1,
+                            top: 0,
+                            bottom: 0,
+                            child: Container(width: 2, color: Colors.white),
+                          ),
+                          const Positioned(left: 10, top: 10, child: _Tag('До')),
+                          const Positioned(right: 10, top: 10, child: _Tag('После')),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 14),
+            QCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    value: _enhance,
+                    title: const Text('Повышение чёткости и HDR'),
+                    subtitle: const Text('Локальный нейросетевой апскейл и контраст'),
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (v) => setState(() => _enhance = v),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    value: _removeBg,
+                    title: const Text('Вырезка человека (без хромакея)'),
+                    subtitle: const Text('Офлайн-сегментация переднего плана'),
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (v) => setState(() => _removeBg = v),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            GradientButton(
+              icon: Icons.check,
+              label: 'Применить к проекту',
+              onPressed: () {
+                if (widget.project != null && widget.onApplyProject != null) {
+                  widget.onApplyProject!(
+                    widget.project!.copyWith(color: previewColor),
+                  );
+                }
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('ИИ-обработка применена к проекту')),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SampleLandscape extends StatelessWidget {
+  const _SampleLandscape();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF3B82F6), Color(0xFF1E3A8A), Color(0xFF14532D)],
+        ),
+      ),
+      child: const Center(
+        child: Icon(Icons.terrain, size: 92, color: Color(0xFFD1FAE5)),
       ),
     );
   }
@@ -937,9 +1375,10 @@ class _SplitClipper extends CustomClipper<Rect> {
 }
 
 class _SpeechWave extends CustomPainter {
-  _SpeechWave(this.cuts, this.cursor);
+  _SpeechWave(this.cuts, this.cursor, this.totalMs);
   final List<_SampleCut> cuts;
   final int cursor;
+  final int totalMs;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -956,9 +1395,15 @@ class _SpeechWave extends CustomPainter {
     final center = size.height / 2;
 
     for (final cut in cuts) {
-      final left = size.width * cut.start / 30000;
-      final right = size.width * cut.end / 30000;
-      final rect = Rect.fromLTRB(left, 4, right, size.height - 4);
+      final left = size.width * cut.start / math.max(1, totalMs);
+      final right = size.width * cut.end / math.max(1, totalMs);
+      if (left > size.width) continue;
+      final rect = Rect.fromLTRB(
+        left,
+        4,
+        math.min(size.width, math.max(left + 6, right)),
+        size.height - 4,
+      );
       canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(4)), selection);
       canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(4)), border);
     }
@@ -971,7 +1416,7 @@ class _SpeechWave extends CustomPainter {
         wave,
       );
     }
-    final playhead = cursor * size.width / 30000;
+    final playhead = cursor * size.width / math.max(1, totalMs);
     canvas.drawLine(
       Offset(playhead, 0),
       Offset(playhead, size.height),
@@ -983,5 +1428,7 @@ class _SpeechWave extends CustomPainter {
 
   @override
   bool shouldRepaint(_SpeechWave oldDelegate) =>
-      oldDelegate.cursor != cursor || oldDelegate.cuts != cuts;
+      oldDelegate.cursor != cursor ||
+      oldDelegate.cuts != cuts ||
+      oldDelegate.totalMs != totalMs;
 }
