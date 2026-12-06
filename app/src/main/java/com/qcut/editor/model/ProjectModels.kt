@@ -38,6 +38,16 @@ enum class SubtitleAnim(val label: String) {
     MINIMAL_FADE("Minimal Fade")
 }
 
+enum class CaptionFont(val label: String, val systemFamily: String, val bold: Boolean = false) {
+    SANS("Без засечек", "sans-serif"),
+    BOLD("Жирный", "sans-serif", true),
+    CONDENSED("Узкий", "sans-serif-condensed", true),
+    SERIF("С засечками", "serif"),
+    MONOSPACE("Моно", "monospace"),
+    LIGHT("Тонкий", "sans-serif-light"),
+    BLACK("Плотный", "sans-serif-black")
+}
+
 @Serializable
 data class MediaAsset(
     val id: String = UUID.randomUUID().toString(),
@@ -62,7 +72,8 @@ data class TimelineClip(
     val filter: FilterPreset = FilterPreset.ORIGINAL,
     val sharpness: Float = 0f,
     val contrast: Float = 0f,
-    val saturation: Float = 0f
+    val saturation: Float = 0f,
+    val fadeToBlack: Boolean = false
 ) {
     val effectiveDurationMs: Long
         get() = ((trimEndMs - trimStartMs) / speed.coerceAtLeast(0.1f)).toLong().coerceAtLeast(100L)
@@ -109,6 +120,8 @@ data class QCutProject(
     val captions: List<CaptionCue> = emptyList(),
     val captionLanguage: String = "Русский (RU)",
     val captionAnim: SubtitleAnim = SubtitleAnim.KARAOKE,
+    val captionFont: CaptionFont = CaptionFont.BOLD,
+    val captionBacking: Boolean = true,
     val audioSettings: AudioSettings = AudioSettings(),
     val exportConfig: ExportConfig = ExportConfig()
 ) {

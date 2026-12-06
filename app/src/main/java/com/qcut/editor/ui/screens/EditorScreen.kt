@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,10 +43,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import com.qcut.editor.engine.previewDurationMs
-import com.qcut.editor.engine.toMediaItem
+import com.qcut.editor.engine.*
 import com.qcut.editor.model.*
 import com.qcut.editor.ui.components.QCutCard
 import com.qcut.editor.ui.components.QCutSelectionDialog
@@ -50,6 +54,7 @@ import com.qcut.editor.ui.components.SafeZoneOverlay
 import com.qcut.editor.ui.components.formatTime
 import com.qcut.editor.ui.theme.QCutColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,14 +62,16 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.roundToLong
 
-private enum class EditorPanel { MEDIA, AUDIO }
+private enum class EditorPanel { MEDIA, AUDIO, SPEECH, CAPTIONS, STYLE }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun EditorScreen(
     project: QCutProject,
     onUpdateProject: (QCutProject) -> Unit,
     onBack: () -> Unit,
-    onExport: () -> Unit
+    onExport: () -> Unit,
+    onQuickExport: () -> Unit
 ) {
     val context = LocalContext.current
     val currentProject by rememberUpdatedState(project)
@@ -81,12 +88,17 @@ fun EditorScreen(
     val redo = remember { mutableStateListOf<QCutProject>() }
     var importing by remember { mutableStateOf(false) }
     var panel by rememberSaveable { mutableStateOf<EditorPanel?>(null) }
+    var speechTask by rememberSaveable { mutableStateOf(SpeechTask.PAUSES) }
+    var currentIndex by remember { mutableIntStateOf(0) }
+    var samplePlayback by remember { mutableStateOf<Job?>(null) }
     var showTrim by rememberSaveable { mutableStateOf(false) }
     var showRename by rememberSaveable { mutableStateOf(false) }
     var showGuides by rememberSaveable { mutableStateOf(false) }
     var safeZone by rememberSaveable { mutableStateOf(SafeZoneMode.OFF) }
     var recording by remember { mutableStateOf<Pair<MediaRecorder, File>?>(null) }
     val selected = project.clips.find { it.id == selectedId }
+    val speechClip = selected?.takeIf { it.type == MediaType.VIDEO }
+        ?: project.clips.getOrNull(currentIndex)?.takeIf { it.type == MediaType.VIDEO }
     val total = project.clips.sumOf { it.previewDurationMs }
 
     fun applyEdit(updated: QCutProject) {
@@ -100,7 +112,11 @@ fun EditorScreen(
     fun restoreEdit(source: MutableList<QCutProject>, target: MutableList<QCutProject>) {
         val previous = source.removeLastOrNull() ?: return
         target.add(currentProject)
-        updateProject(currentProject.copy(clips = previous.clips, mediaBin = previous.mediaBin, audioClips = previous.audioClips))
+        updateProject(currentProject.copy(
+            clips = previous.clips, mediaBin = previous.mediaBin, audioClips = previous.audioClips,
+            captions = previous.captions, captionAnim = previous.captionAnim, captionFont = previous.captionFont,
+            captionBacking = previous.captionBacking
+        ))
     }
 
     fun syncPosition() {
@@ -130,7 +146,8 @@ fun EditorScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                player.volume = currentProject.clips.getOrNull(player.currentMediaItemIndex)?.volume?.coerceIn(0f, 1f) ?: 1f
+                currentIndex = player.currentMediaItemIndex
+                player.volume = currentProject.clips.getOrNull(currentIndex)?.volume?.coerceIn(0f, 1f) ?: 1f
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                 syncPosition()
@@ -165,6 +182,10 @@ fun EditorScreen(
             syncPosition()
             delay(60)
         }
+    }
+    val previewClip = project.clips.getOrNull(currentIndex)
+    LaunchedEffect(previewClip?.filter, previewClip?.contrast, previewClip?.saturation) {
+        player.setVideoEffects(previewClip?.colorEffects().orEmpty())
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -275,20 +296,28 @@ fun EditorScreen(
                 IconButton(onClick = { showGuides = true }) {
                     Icon(Icons.Outlined.CropFree, "Безопасная зона", tint = if (safeZone == SafeZoneMode.OFF) QCutColors.TextSecondary else QCutColors.Accent)
                 }
-                Button(
+                FilledTonalButton(
                     onClick = { player.pause(); onExport() },
                     enabled = project.clips.isNotEmpty() && recording == null && !importing,
                     shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 7.dp)
                 ) {
-                    Text("Экспорт", fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(6.dp))
+                    Text(project.exportConfig.resolutionLabel)
+                    Spacer(Modifier.width(2.dp))
                     Icon(Icons.Outlined.ExpandMore, null, Modifier.size(15.dp))
                 }
+                Spacer(Modifier.width(6.dp))
+                Button(
+                    onClick = { player.pause(); onQuickExport() },
+                    enabled = project.clips.isNotEmpty() && recording == null && !importing,
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 9.dp)
+                ) { Text("Экспорт", fontWeight = FontWeight.SemiBold) }
             }
 
+            val fades = remember(project.clips) { project.fadeEdges() }
             val preview: @Composable (Modifier) -> Unit = { modifier ->
-                PreviewStage(project, player, safeZone, importing, visualPicker, modifier)
+                PreviewStage(project, player, position, fadeBrightness(fades, position), safeZone, importing, visualPicker, modifier)
             }
             val workspace: @Composable (Modifier) -> Unit = { modifier ->
                 Column(modifier) {
@@ -316,11 +345,17 @@ fun EditorScreen(
                                 style = MaterialTheme.typography.labelSmall, color = QCutColors.TextSecondary)
                         }
                         if (!previewOnly) {
-                            IconButton(onClick = { zoom = (zoom / 1.5f).coerceAtLeast(30f) }, enabled = zoom > 30f) {
+                            IconButton(onClick = { zoom = (zoom / 1.5f).coerceAtLeast(30f) }, enabled = zoom > 30f, modifier = Modifier.width(38.dp)) {
                                 Icon(Icons.Outlined.ZoomOut, "Уменьшить масштаб", Modifier.size(20.dp))
                             }
-                            IconButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(220f) }, enabled = zoom < 220f) {
+                            IconButton(onClick = { zoom = (zoom * 1.5f).coerceAtMost(220f) }, enabled = zoom < 220f, modifier = Modifier.width(38.dp)) {
                                 Icon(Icons.Outlined.ZoomIn, "Увеличить масштаб", Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { restoreEdit(undo, redo) }, enabled = undo.isNotEmpty(), modifier = Modifier.width(38.dp)) {
+                                Icon(Icons.AutoMirrored.Outlined.Undo, "Отменить", Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { restoreEdit(redo, undo) }, enabled = redo.isNotEmpty(), modifier = Modifier.width(38.dp)) {
+                                Icon(Icons.AutoMirrored.Outlined.Redo, "Повторить", Modifier.size(20.dp))
                             }
                         }
                         IconButton(onClick = { previewOnly = !previewOnly }) {
@@ -337,6 +372,7 @@ fun EditorScreen(
                                 if (position !in start until (start + clip.previewDurationMs)) seekTo(start)
                             },
                             onAddClip = visualPicker, onOpenAudio = { panel = EditorPanel.AUDIO },
+                            onOpenCaptions = { panel = EditorPanel.CAPTIONS },
                             importing = importing, modifier = Modifier.weight(1f)
                         )
                     }
@@ -371,25 +407,31 @@ fun EditorScreen(
                         EditorTool(Icons.Outlined.ContentCut, "Клип", project.clips.isNotEmpty()) {
                             selectedId = project.clips.getOrNull(player.currentMediaItemIndex)?.id ?: project.clips.firstOrNull()?.id
                         }
+                        EditorTool(Icons.Outlined.Subtitles, "Субтитры", total > 0) { panel = EditorPanel.CAPTIONS }
                     } else {
                         EditorTool(Icons.Outlined.Close, "Снять выбор") { selectedId = null }
                         EditorTool(Icons.Outlined.Timelapse, "Обрезать") { showTrim = true }
                         EditorTool(Icons.Outlined.ContentCut, "Разделить", canSplit) {
                             val splitAt = selected.trimStartMs + splitOffset
-                            replaceSelection(listOf(selected.copy(trimEndMs = splitAt),
+                            replaceSelection(listOf(selected.copy(trimEndMs = splitAt, fadeToBlack = false),
                                 selected.copy(id = UUID.randomUUID().toString(), trimStartMs = splitAt)))
                         }
+                        EditorTool(Icons.Outlined.RecordVoiceOver, "Речь", selected.type == MediaType.VIDEO) {
+                            speechTask = SpeechTask.PAUSES
+                            player.pause()
+                            panel = EditorPanel.SPEECH
+                        }
+                        EditorTool(Icons.Outlined.Tune, "Цвет") { panel = EditorPanel.STYLE }
                         if (selected.type == MediaType.VIDEO) {
                             val muted = selected.volume <= 0f
-                            EditorTool(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                            EditorTool(if (muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                                 if (muted) "Включить звук" else "Без звука") {
                                 replaceSelection(listOf(selected.copy(volume = if (muted) 1f else 0f)))
                             }
                         }
+                        EditorTool(Icons.Outlined.Subtitles, "Субтитры") { panel = EditorPanel.CAPTIONS }
                         EditorTool(Icons.Outlined.DeleteOutline, "Удалить") { replaceSelection(emptyList()) }
                     }
-                    EditorTool(Icons.AutoMirrored.Outlined.Undo, "Отменить", undo.isNotEmpty()) { restoreEdit(undo, redo) }
-                    EditorTool(Icons.AutoMirrored.Outlined.Redo, "Повторить", redo.isNotEmpty()) { restoreEdit(redo, undo) }
                 }
             }
         }
@@ -425,7 +467,8 @@ fun EditorScreen(
         )
     }
 
-    panel?.let { active ->
+    if (panel in listOf(EditorPanel.MEDIA, EditorPanel.AUDIO)) {
+        val active = panel
         val audio = active == EditorPanel.AUDIO
         AssetSheet(
             title = if (audio) "Звук проекта" else "Медиатека",
@@ -449,12 +492,61 @@ fun EditorScreen(
             }
         )
     }
+    if (panel == EditorPanel.STYLE && selected != null) {
+        ClipStyleSheet(selected, selectedIndex < project.clips.lastIndex, onDismiss = { panel = null }) {
+            replaceSelection(listOf(it))
+        }
+    }
+    if (panel == EditorPanel.CAPTIONS) {
+        CaptionsSheet(
+            project, canGenerate = speechClip != null, canAdd = position < total,
+            onDismiss = { panel = null },
+            onGenerate = { speechTask = SpeechTask.CAPTIONS; player.pause(); panel = EditorPanel.SPEECH },
+            onAdd = { text ->
+                val cue = CaptionCue(startMs = position, endMs = minOf(total, position + 2500), text = text)
+                applyEdit(project.copy(captions = (project.captions + cue).sortedBy { it.startMs }))
+            }, onUpdate = ::applyEdit
+        )
+    }
+    if (panel == EditorPanel.SPEECH && speechClip != null) {
+        val offset = project.clips.takeWhile { it.id != speechClip.id }.sumOf { it.previewDurationMs }
+        SpeechSheet(
+            speechClip, speechTask, offset,
+            onDismiss = { samplePlayback?.cancel(); player.pause(); panel = null },
+            onPreview = { cut ->
+                samplePlayback?.cancel()
+                samplePlayback = scope.launch {
+                    seekTo(offset + (cut.startMs - 200L).coerceAtLeast(0))
+                    player.play()
+                    delay((cut.endMs - cut.startMs + 420).coerceAtMost(2200))
+                    player.pause()
+                }
+            },
+            onApplyCuts = { cuts ->
+                samplePlayback?.cancel()
+                player.pause()
+                val cleaned = applyAudioCuts(project, speechClip, offset, cuts)
+                if (cleaned != null) {
+                    applyEdit(cleaned)
+                    panel = null
+                } else scope.launch { snackbar.showSnackbar("Выделенные участки занимают весь клип.") }
+            },
+            onApplyCaptions = { cues ->
+                val end = offset + speechClip.previewDurationMs
+                val existing = project.captions.filter { it.endMs <= offset || it.startMs >= end }
+                applyEdit(project.copy(captions = (existing + cues).sortedBy { it.startMs }))
+                panel = EditorPanel.CAPTIONS
+            }
+        )
+    }
 }
 
 @Composable
 private fun PreviewStage(
     project: QCutProject,
     player: ExoPlayer,
+    position: Long,
+    brightness: Float,
     safeZone: SafeZoneMode,
     importing: Boolean,
     onImport: () -> Unit,
@@ -473,6 +565,28 @@ private fun PreviewStage(
                     modifier = Modifier.fillMaxSize(),
                     onRelease = { it.player = null }
                 )
+                if (brightness < 1f) {
+                    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 1f - brightness)))
+                }
+                project.captionAt(position)?.let { cue ->
+                    val frameHeight = frameWidth / ratio
+                    val fontSize = with(LocalDensity.current) { (minOf(frameWidth, frameHeight) * 0.057f).toSp() }
+                    Text(
+                        cue.text, color = Color.White, fontSize = fontSize, maxLines = 3,
+                        fontFamily = FontFamily(project.captionFont.typeface()),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = frameHeight * 0.125f)
+                            .fillMaxWidth(0.86f)
+                            .graphicsLayer {
+                                alpha = project.captionOpacity(cue, position)
+                                scaleX = project.captionScale(cue, position)
+                                scaleY = scaleX
+                            }
+                            .background(if (project.captionBacking) Color.Black.copy(alpha = 0.72f) else Color.Transparent)
+                            .padding(3.dp)
+                    )
+                }
                 SafeZoneOverlay(safeZone)
             } else if (importing) {
                 CircularProgressIndicator(Modifier.size(24.dp))

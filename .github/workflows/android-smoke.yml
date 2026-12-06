@@ -51,7 +51,9 @@ jobs:
 
       - name: Check project creation, import and MP4 export
         run: |
-          command -v ffmpeg >/dev/null || sudo apt-get install -y ffmpeg
+          for tool in ffmpeg espeak-ng; do
+            command -v "$tool" >/dev/null || sudo apt-get install -y "$tool"
+          done
           python3 .github/scripts/android-smoke.py
 
       - uses: actions/upload-artifact@v4

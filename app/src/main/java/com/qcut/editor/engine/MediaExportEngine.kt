@@ -89,12 +89,11 @@ class MediaExportEngine(private val context: Context) {
     @OptIn(UnstableApi::class)
     private fun buildComposition(project: QCutProject, width: Int, height: Int): Composition {
         val presentation = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
-        val effects = Effects(emptyList(), listOf(presentation))
         val footage = project.clips.map { clip ->
             EditedMediaItem.Builder(clip.toMediaItem())
                 .setRemoveAudio(clip.volume <= 0f)
                 .setFrameRate(30)
-                .setEffects(effects)
+                .setEffects(Effects(emptyList(), clip.colorEffects() + presentation))
                 .build()
         }
         val sequences = mutableListOf(EditedMediaItemSequence.Builder(footage).build())
@@ -109,6 +108,7 @@ class MediaExportEngine(private val context: Context) {
             sequences.add(EditedMediaItemSequence.Builder(track).build())
         }
         return Composition.Builder(sequences)
+            .setEffects(Effects(emptyList(), project.outputEffects()))
             .experimentalSetForceAudioTrack(true)
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             .build()

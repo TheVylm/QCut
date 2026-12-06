@@ -62,6 +62,7 @@ internal fun TimelineWorkspace(
     onSelect: (TimelineClip, Long) -> Unit,
     onAddClip: () -> Unit,
     onOpenAudio: () -> Unit,
+    onOpenCaptions: () -> Unit,
     importing: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -99,6 +100,9 @@ internal fun TimelineWorkspace(
             }
             IconButton(onClick = onOpenAudio, modifier = Modifier.height(48.dp)) {
                 Icon(Icons.Outlined.GraphicEq, "Звук проекта", Modifier.size(19.dp), tint = QCutColors.TextSecondary)
+            }
+            IconButton(onClick = onOpenCaptions, modifier = Modifier.height(44.dp)) {
+                Icon(Icons.Outlined.Subtitles, "Дорожка субтитров", Modifier.size(19.dp), tint = QCutColors.TextSecondary)
             }
         }
         BoxWithConstraints(
@@ -187,21 +191,38 @@ internal fun TimelineWorkspace(
                     shape = RoundedCornerShape(6.dp)
                 ) { Icon(Icons.Outlined.Add, "Добавить клип") }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 98.dp).height(42.dp)
-                    .background(QCutColors.Surface).clickable(onClick = onOpenAudio).padding(horizontal = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
+            Box(Modifier.fillMaxWidth().padding(top = 98.dp).height(39.dp)
+                .background(QCutColors.Surface).clickable(onClick = onOpenAudio)) {
                 val audio = project.audioClips
-                Icon(if (audio.isEmpty()) Icons.Outlined.Add else Icons.Outlined.AudioFile, null,
-                    Modifier.size(16.dp), tint = QCutColors.TextSecondary)
-                Text(
-                    if (audio.isEmpty()) "Добавить звук" else audio.first().name,
-                    Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = 12.sp, color = QCutColors.TextSecondary
-                )
-                if (audio.size > 1) Text("+${audio.size - 1}", fontSize = 11.sp, color = QCutColors.TextSecondary)
+                if (audio.isEmpty()) {
+                    Text("+ Добавить звук", Modifier.align(Alignment.CenterStart).padding(start = 9.dp),
+                        fontSize = 12.sp, color = QCutColors.TextSecondary)
+                } else {
+                    val end = audio.maxOf { it.durationMs }.coerceAtMost(total)
+                    val left = origin.coerceAtLeast(0f)
+                    val span = (origin + end * pxPerMs).coerceAtMost(widthPx.toFloat()) - left
+                    if (span > 0) {
+                        val title = if (audio.size == 1) audio.first().name else "${audio.first().name} +${audio.size - 1}"
+                        TimelineLabel(title, Modifier.offset { IntOffset(left.roundToInt(), 0) }
+                            .width(with(density) { span.toDp() }).fillMaxHeight(), onOpenAudio)
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(top = 143.dp).height(37.dp)
+                .background(QCutColors.Surface).clickable(onClick = onOpenCaptions)) {
+                if (project.captions.isEmpty()) {
+                    Text("+ Добавить субтитры", Modifier.align(Alignment.CenterStart).padding(start = 9.dp),
+                        fontSize = 12.sp, color = QCutColors.TextSecondary)
+                } else project.captions.forEach { cue ->
+                    if (cue.startMs <= lastVisible && cue.endMs > firstVisible) {
+                        val left = (origin + cue.startMs * pxPerMs).coerceAtLeast(0f)
+                        val span = (origin + cue.endMs * pxPerMs).coerceAtMost(widthPx.toFloat()) - left
+                        if (span > 0) {
+                            TimelineLabel(cue.text, Modifier.offset { IntOffset(left.roundToInt(), 0) }
+                                .width(with(density) { span.toDp() }).fillMaxHeight(), onOpenCaptions)
+                        }
+                    }
+                }
             }
             Canvas(Modifier.matchParentSize()) {
                 drawLine(QCutColors.Accent, Offset(playhead, 23.dp.toPx()), Offset(playhead, size.height), 1.5.dp.toPx())
@@ -209,6 +230,15 @@ internal fun TimelineWorkspace(
                     Offset(playhead + 4.dp.toPx(), 23.dp.toPx()), 2.dp.toPx())
             }
         }
+    }
+}
+
+@Composable
+private fun TimelineLabel(text: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.padding(end = 1.dp, top = 2.dp, bottom = 2.dp).clip(RoundedCornerShape(4.dp))
+        .background(QCutColors.SurfaceElevated).clickable(onClick = onClick), contentAlignment = Alignment.CenterStart) {
+        Text(text, Modifier.padding(horizontal = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontSize = 11.sp, color = QCutColors.TextSecondary)
     }
 }
 

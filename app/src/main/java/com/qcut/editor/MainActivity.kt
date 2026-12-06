@@ -1,6 +1,9 @@
 package com.qcut.editor
 
 import android.graphics.Color
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -15,6 +18,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.qcut.editor.data.ProjectRepository
 import com.qcut.editor.model.QCutProject
 import com.qcut.editor.ui.screens.EditorScreen
@@ -53,6 +58,13 @@ private fun QCutApp(repository: ProjectRepository) {
     var activeId by rememberSaveable { mutableStateOf<String?>(null) }
     var projects by remember { mutableStateOf(repository.listProjects()) }
     val project = projects.find { it.id == activeId }
+    val context = LocalContext.current
+
+    fun startQuickExport() {
+        screen = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) AppScreen.EXPORT else AppScreen.RENDER
+    }
 
     fun saveProject(updated: QCutProject) {
         val saved = repository.saveProject(updated)
@@ -84,7 +96,8 @@ private fun QCutApp(repository: ProjectRepository) {
     Box(Modifier.fillMaxSize()) {
         EditorScreen(
             project, ::saveProject,
-            onBack = { screen = AppScreen.HOME }, onExport = { screen = AppScreen.EXPORT }
+            onBack = { screen = AppScreen.HOME }, onExport = { screen = AppScreen.EXPORT },
+            onQuickExport = ::startQuickExport
         )
         if (screen == AppScreen.EXPORT) {
             ExportScreen(project, onUpdateConfig = { saveProject(project.copy(exportConfig = it)) },
