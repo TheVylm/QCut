@@ -11,7 +11,7 @@
 
 ## Сборка
 
-Требуются Flutter 3.50.2, JDK 17 и Android SDK 36 с NDK 28.2.13676358 и CMake 3.22.1.
+Требуются Flutter 3.50.2, JDK 21 и Android SDK 36 с NDK 28.2.13676358 и CMake 3.22.1. Код Android компилируется с целевой версией Java 17.
 
 ```sh
 flutter pub get

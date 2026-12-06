@@ -5,6 +5,11 @@ on:
     tags:
       - "flutter-v*"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing Flutter tag to publish after verification
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -22,10 +27,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.release_tag || github.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.2"
@@ -41,6 +47,7 @@ jobs:
         env:
           QCUT_SIGNING_KEY_B64: ${{ secrets.QCUT_SIGNING_KEY_B64 }}
           QCUT_STORE_PASSWORD: ${{ secrets.QCUT_STORE_PASSWORD }}
+          RELEASE_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           set -euo pipefail
           test -n "$QCUT_SIGNING_KEY_B64"
@@ -58,8 +65,8 @@ jobs:
           package_info=$("$build_tools/aapt" dump badging "$apk")
           grep -Fq "name='com.qcut.studio'" <<< "$package_info"
           version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package_info")
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            test "$GITHUB_REF_NAME" = "flutter-v$version"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            test "$RELEASE_TAG" = "flutter-v$version"
           fi
           cp "$apk" "QCut-Flutter-v$version.apk"
           sha256sum "QCut-Flutter-v$version.apk" > "QCut-Flutter-v$version.apk.sha256"
@@ -68,12 +75,13 @@ jobs:
           name: qcut-flutter-preview
           path: mobile/QCut-Flutter-v*.apk*
       - name: Publish Flutter preview
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          version="${GITHUB_REF_NAME#flutter-v}"
-          gh release create "$GITHUB_REF_NAME" "QCut-Flutter-v$version.apk" "QCut-Flutter-v$version.apk.sha256" \
+          version="${RELEASE_TAG#flutter-v}"
+          gh release create "$RELEASE_TAG" "QCut-Flutter-v$version.apk" "QCut-Flutter-v$version.apk.sha256" \
             --verify-tag --title "QCut Flutter $version" --prerelease --generate-notes \
             --notes "Предпросмотр Flutter для Android. Устанавливается рядом с нативной QCut. Экспорт и очистка речи доступны как демонстрации интерфейса."
 
@@ -87,6 +95,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.release_tag || github.ref }}
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.2"
