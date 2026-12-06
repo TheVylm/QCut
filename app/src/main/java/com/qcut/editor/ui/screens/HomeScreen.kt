@@ -1,24 +1,34 @@
 package com.qcut.editor.ui.screens
 
-import android.os.Environment
-import android.os.StatFs
-import androidx.compose.foundation.BorderStroke
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.util.Size
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as CanvasSize
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,7 +37,10 @@ import com.qcut.editor.model.AspectRatio
 import com.qcut.editor.model.QCutProject
 import com.qcut.editor.ui.components.QCutCard
 import com.qcut.editor.ui.components.QCutLogoMark
+import com.qcut.editor.ui.components.formatTime
 import com.qcut.editor.ui.theme.QCutColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(
@@ -36,162 +49,65 @@ fun HomeScreen(
     onOpenProject: (QCutProject) -> Unit,
     onDeleteProject: (QCutProject) -> Unit
 ) {
-    var selectedAspect by remember { mutableStateOf(AspectRatio.PORTRAIT_9_16) }
-    val freeGb = remember {
-        runCatching {
-            val stat = StatFs(Environment.getDataDirectory().path)
-            val bytes = stat.availableBlocksLong * stat.blockSizeLong
-            String.format("%.1f ГБ", bytes / (1024.0 * 1024.0 * 1024.0))
-        }.getOrDefault("Локально")
-    }
+    var create by remember { mutableStateOf(false) }
+    var toDelete by remember { mutableStateOf<QCutProject?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Background)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 680.dp).fillMaxHeight(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QCutLogoMark(size = 34.dp)
-                Column {
-                    Text("QCut", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = QCutColors.TextPrimary)
-                    Text("Офлайн студия • $freeGb свободно", fontSize = 11.sp, color = QCutColors.TextSecondary)
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QCutLogoMark(36.dp)
+                    Text("QCut", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(20.dp))
+                Text("Мои проекты", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                Text("Видеоредактор для Android", color = QCutColors.TextSecondary)
+                Spacer(Modifier.height(8.dp))
+            }
+            item { NewProjectCard { create = true } }
+            item {
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("На этом устройстве", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (projects.isNotEmpty()) Text(projects.size.toString(), color = QCutColors.TextSecondary)
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = QCutColors.Surface,
-                border = BorderStroke(1.dp, QCutColors.Hairline)
-            ) {
-                Text(
-                    "Beta 0.1",
-                    fontSize = 11.sp,
-                    color = QCutColors.Accent,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        }
-
-        // Create Project Card + Aspect Ratio Picker
-        QCutCard {
-            Button(
-                onClick = { onCreateProject(selectedAspect) },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = QCutColors.Accent)
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Создать проект", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AspectRatio.entries.forEach { ratio ->
-                    val isSel = ratio == selectedAspect
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSel) QCutColors.SurfaceElevated else QCutColors.Background)
-                            .clickable { selectedAspect = ratio }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = ratio.label,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSel) QCutColors.Accent else QCutColors.TextSecondary
-                        )
+            if (projects.isEmpty()) {
+                item {
+                    QCutCard(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Icon(Icons.Outlined.VideoLibrary, null, tint = QCutColors.Lavender, modifier = Modifier.padding(4.dp))
+                            Column {
+                                Text("Здесь будут ваши проекты", fontWeight = FontWeight.SemiBold)
+                                Text("Создайте проект и добавьте видео или фото.", style = MaterialTheme.typography.bodySmall, color = QCutColors.TextSecondary)
+                            }
+                        }
                     }
                 }
             }
-        }
-
-        // Dense 2x3 Quick Tools Grid
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Быстрый старт", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = QCutColors.TextSecondary)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickToolTile(Icons.Outlined.AutoFixHigh, "ИИ-чистка", "Паузы и «эээ»", Modifier.weight(1f)) {
-                    onCreateProject(selectedAspect)
-                }
-                QuickToolTile(Icons.Outlined.Subtitles, "Субтитры", "30+ языков", Modifier.weight(1f)) {
-                    onCreateProject(selectedAspect)
-                }
-                QuickToolTile(Icons.Outlined.Mic, "Озвучка", "Шумодав AI", Modifier.weight(1f)) {
-                    onCreateProject(selectedAspect)
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickToolTile(Icons.Outlined.PhotoLibrary, "Фото + Бит", "Монтаж в такт", Modifier.weight(1f)) {
-                    onCreateProject(selectedAspect)
-                }
-                QuickToolTile(Icons.Outlined.CenterFocusStrong, "Трекинг", "Слежение AI", Modifier.weight(1f)) {
-                    onCreateProject(selectedAspect)
-                }
-                QuickToolTile(Icons.Outlined.Tune, "Цвет и LUT", "Резкость + ИИ", Modifier.weight(1f)) {
-                    onCreateProject(selectedAspect)
-                }
-            }
-        }
-
-        // Projects List
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Проекты на устройстве (${projects.size})", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = QCutColors.TextSecondary)
-        }
-
-        if (projects.isEmpty()) {
-            QCutCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "Пока нет сохранённых проектов. Нажмите «Создать проект», чтобы добавить видео или фото.",
-                    fontSize = 12.sp,
-                    color = QCutColors.TextSecondary
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(projects, key = { it.id }) { proj ->
-                    QCutCard(onClick = { onOpenProject(proj) }) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(QCutColors.SurfaceElevated),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(proj.aspectRatio.label, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = QCutColors.TextSecondary)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(proj.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val sec = proj.totalDurationMs / 1000
-                                Text(
-                                    "${String.format("%02d:%02d", sec / 60, sec % 60)} • ${proj.clips.size} клипов • ${proj.exportConfig.resolutionLabel}",
-                                    fontSize = 11.sp,
-                                    color = QCutColors.TextSecondary
-                                )
-                            }
-                            IconButton(onClick = { onDeleteProject(proj) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = QCutColors.TextSecondary, modifier = Modifier.size(16.dp))
+            items(projects, key = { it.id }) { project ->
+                QCutCard(Modifier.fillMaxWidth(), onClick = { onOpenProject(project) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ProjectThumbnail(project.clips.firstOrNull()?.uriString, project.aspectRatio.label)
+                        Column(Modifier.weight(1f)) {
+                            Text(project.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${formatTime(project.totalDurationMs)} · ${project.aspectRatio.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = QCutColors.TextSecondary
+                            )
+                        }
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Действия с проектом") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Удалить проект") }, leadingIcon = {
+                                    Icon(Icons.Outlined.DeleteOutline, null)
+                                }, onClick = { menu = false; toDelete = project })
                             }
                         }
                     }
@@ -199,20 +115,110 @@ fun HomeScreen(
             }
         }
     }
+
+    if (create) {
+        var aspect by remember { mutableStateOf(AspectRatio.PORTRAIT_9_16) }
+        AlertDialog(
+            onDismissRequest = { create = false },
+            title = { Text("Формат проекта") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AspectRatio.entries.forEach { ratio ->
+                        val label = when (ratio) {
+                            AspectRatio.PORTRAIT_9_16 -> "Вертикальный"
+                            AspectRatio.LANDSCAPE_16_9 -> "Горизонтальный"
+                            AspectRatio.SQUARE_1_1 -> "Квадратный"
+                            AspectRatio.PORTRAIT_4_5 -> "Портретный"
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .selectable(aspect == ratio, role = Role.RadioButton) { aspect = ratio }
+                                .padding(horizontal = 10.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            RadioButton(selected = aspect == ratio, onClick = null)
+                            Text(label, Modifier.weight(1f))
+                            Text(ratio.label, color = QCutColors.TextSecondary)
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = { create = false; onCreateProject(aspect) }) { Text("Создать") } },
+            dismissButton = { TextButton(onClick = { create = false }) { Text("Отмена") } }
+        )
+    }
+
+    toDelete?.let { project ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text("Удалить проект?") },
+            text = { Text("«${project.name}» будет удалён с устройства. Исходные видео и фото сохранятся.") },
+            confirmButton = {
+                TextButton(onClick = { toDelete = null; onDeleteProject(project) }) {
+                    Text("Удалить", color = QCutColors.Danger)
+                }
+            },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Отмена") } }
+        )
+    }
 }
 
 @Composable
-private fun QuickToolTile(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    QCutCard(modifier = modifier, onClick = onClick) {
-        Icon(icon, contentDescription = null, tint = QCutColors.TextPrimary, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(title, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        Text(subtitle, fontSize = 9.sp, color = QCutColors.TextSecondary, maxLines = 1)
+private fun NewProjectCard(onCreate: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(
+            Brush.linearGradient(listOf(QCutColors.SurfaceElevated, QCutColors.Surface, QCutColors.OnAccent))
+        )
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val x = size.width * 0.80f
+            val y = size.height * 0.38f
+            val unit = size.width.coerceAtMost(560.dp.toPx()) / 10f
+            rotate(-18f, Offset(x, y)) {
+                drawRoundRect(QCutColors.Lavender.copy(alpha = 0.30f), Offset(x - unit, y - unit), CanvasSize(unit * 3.1f, unit * 0.74f), CornerRadius(unit * 0.18f))
+                drawRoundRect(QCutColors.Accent.copy(alpha = 0.50f), Offset(x - unit * 0.60f, y), CanvasSize(unit * 2.8f, unit * 0.65f), CornerRadius(unit * 0.18f))
+                drawLine(QCutColors.TextPrimary.copy(alpha = 0.6f), Offset(x + unit * 0.35f, y - unit * 1.3f), Offset(x + unit * 0.35f, y + unit), strokeWidth = 2.dp.toPx())
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Icon(Icons.Outlined.Movie, null, tint = QCutColors.Accent)
+            Spacer(Modifier.height(16.dp))
+            Text("Новый проект", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Выберите формат кадра", color = QCutColors.TextSecondary)
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = onCreate, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Icon(Icons.Outlined.Add, null)
+                Text("Создать проект", Modifier.weight(1f).padding(horizontal = 8.dp), fontWeight = FontWeight.SemiBold)
+                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectThumbnail(uri: String?, aspect: String) {
+    val context = LocalContext.current
+    var thumbnail by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri) {
+        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            thumbnail = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), Size(176, 112), null) }.getOrNull()
+            }
+        }
+    }
+    Box(
+        Modifier.size(76.dp, 52.dp).clip(RoundedCornerShape(10.dp)).background(QCutColors.SurfaceElevated),
+        contentAlignment = Alignment.Center
+    ) {
+        val image = thumbnail
+        if (image == null) {
+            Text(aspect, color = QCutColors.Lavender, fontSize = 12.sp)
+        } else {
+            Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
     }
 }

@@ -1,61 +1,60 @@
 package com.qcut.editor.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
-import android.view.ViewGroup
-import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.qcut.editor.engine.previewDurationMs
+import com.qcut.editor.engine.toMediaItem
 import com.qcut.editor.model.*
 import com.qcut.editor.ui.components.QCutCard
 import com.qcut.editor.ui.components.QCutSelectionDialog
 import com.qcut.editor.ui.components.SafeZoneOverlay
+import com.qcut.editor.ui.components.formatTime
 import com.qcut.editor.ui.theme.QCutColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
+import kotlin.math.roundToLong
 
-private enum class EditorSheet {
-    TIMELINE, MEDIA, EDIT, AUDIO, CAPTIONS, AI_HUB, STYLE
-}
+private enum class EditorPanel { MEDIA, AUDIO }
 
 @Composable
 fun EditorScreen(
@@ -65,747 +64,463 @@ fun EditorScreen(
     onExport: () -> Unit
 ) {
     val context = LocalContext.current
-    var activeSheet by remember { mutableStateOf(EditorSheet.TIMELINE) }
-    var safeZone by remember { mutableStateOf(SafeZoneMode.SHORTS) }
-    var selectedClipId by remember(project.clips) {
-        mutableStateOf(project.clips.firstOrNull()?.id)
-    }
-    var showLangDialog by remember { mutableStateOf(false) }
-    var isRecordingVoice by remember { mutableStateOf(false) }
-    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var activeVoiceFile by remember { mutableStateOf<File?>(null) }
-    var aiStatusNote by remember { mutableStateOf<String?>(null) }
+    val currentProject by rememberUpdatedState(project)
+    val updateProject by rememberUpdatedState(onUpdateProject)
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val player = remember { ExoPlayer.Builder(context).build() }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableLongStateOf(0L) }
+    var importing by remember { mutableStateOf(false) }
+    var panel by rememberSaveable { mutableStateOf<EditorPanel?>(null) }
+    var showTrim by rememberSaveable { mutableStateOf(false) }
+    var showRename by rememberSaveable { mutableStateOf(false) }
+    var showGuides by rememberSaveable { mutableStateOf(false) }
+    var safeZone by rememberSaveable { mutableStateOf(SafeZoneMode.OFF) }
+    var recording by remember { mutableStateOf<Pair<MediaRecorder, File>?>(null) }
+    val selected = project.clips.find { it.id == selectedId } ?: project.clips.firstOrNull()
+    val total = project.clips.sumOf { it.previewDurationMs }
 
-    // ExoPlayer for real-time preview
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build()
-    }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPosMs by remember { mutableLongStateOf(0L) }
-
-    // Sync playlist with project clips
-    LaunchedEffect(project.clips) {
-        exoPlayer.clearMediaItems()
-        val videoOrPhotoItems = project.clips.map { clip ->
-            MediaItem.Builder()
-                .setUri(Uri.parse(clip.uriString))
-                .apply {
-                    if (clip.type == MediaType.VIDEO) {
-                        setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder()
-                                .setStartPositionMs(clip.trimStartMs)
-                                .setEndPositionMs(clip.trimEndMs.coerceAtLeast(clip.trimStartMs + 200L))
-                                .build()
-                        )
-                    } else if (clip.type == MediaType.PHOTO) {
-                        setImageDurationMs(clip.effectiveDurationMs)
-                    }
-                }
-                .build()
-        }
-        if (videoOrPhotoItems.isNotEmpty()) {
-            exoPlayer.setMediaItems(videoOrPhotoItems)
-            exoPlayer.prepare()
+    fun syncPosition() {
+        val clips = currentProject.clips
+        val index = player.currentMediaItemIndex
+        if (index in clips.indices && player.mediaItemCount == clips.size) {
+            position = (clips.take(index).sumOf { it.previewDurationMs } + player.currentPosition)
+                .coerceIn(0L, clips.sumOf { it.previewDurationMs })
         }
     }
 
-    LaunchedEffect(isPlaying) {
-        while (isPlaying) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            if (!exoPlayer.isPlaying && exoPlayer.playbackState == ExoPlayer.STATE_ENDED) {
-                isPlaying = false
+    fun seekTo(offset: Long) {
+        if (player.mediaItemCount != project.clips.size || project.clips.isEmpty()) return
+        position = offset.coerceIn(0L, total)
+        var elapsed = 0L
+        project.clips.forEachIndexed { index, clip ->
+            val end = elapsed + clip.previewDurationMs
+            if (position < end || index == project.clips.lastIndex) {
+                player.seekTo(index, (position - elapsed).coerceIn(0L, clip.previewDurationMs - 1))
+                return
             }
-            delay(50L)
+            elapsed = end
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                syncPosition()
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                scope.launch { snackbar.showSnackbar("Не удалось открыть клип. Проверьте исходный файл.") }
+            }
+        }
+        player.addListener(listener)
         onDispose {
-            runCatching { recorder?.release() }
-            exoPlayer.release()
+            recording?.let { (recorder, file) -> recorder.release(); file.delete() }
+            player.removeListener(listener)
+            player.release()
         }
     }
 
-    // Media Picker for Video, Photo, Audio
-    val mediaPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
+    LaunchedEffect(project.clips) {
+        val target = position
+        player.pause()
+        if (project.clips.isEmpty()) {
+            player.clearMediaItems()
+            position = 0L
+        } else {
+            player.setMediaItems(project.clips.map { it.toMediaItem() })
+            seekTo(target)
+            player.prepare()
+        }
+    }
+    LaunchedEffect(playing) {
+        while (playing) {
+            syncPosition()
+            delay(60)
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        val newAssets = mutableListOf<MediaAsset>()
-        val newClips = mutableListOf<TimelineClip>()
+        importing = true
+        scope.launch {
+            val assets = withContext(Dispatchers.IO) { uris.mapNotNull { readAsset(context, it) } }
+            val latest = currentProject
+            val visual = assets.filter { it.type != MediaType.AUDIO }.map { it.toClip() }
+            if (visual.isNotEmpty()) {
+                selectedId = visual.first().id
+                position = latest.clips.sumOf { it.previewDurationMs }
+            }
+            if (assets.isNotEmpty()) updateProject(
+                latest.copy(
+                    mediaBin = latest.mediaBin + assets,
+                    clips = latest.clips + visual,
+                    audioClips = latest.audioClips + assets.filter { it.type == MediaType.AUDIO }
+                )
+            )
+            importing = false
+            if (assets.size != uris.size) snackbar.showSnackbar("Часть файлов не удалось добавить.")
+        }
+    }
 
-        uris.forEach { uri ->
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (!allowed) {
+            scope.launch { snackbar.showSnackbar("Для записи нужен доступ к микрофону.") }
+        } else {
+            val directory = File(context.filesDir, "voiceovers").apply { mkdirs() }
+            val file = File(directory, "${UUID.randomUUID()}.m4a")
+            @Suppress("DEPRECATION")
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
             runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+                recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                recorder.setAudioSamplingRate(48000)
+                recorder.setAudioEncodingBitRate(128000)
+                recorder.setOutputFile(file.path)
+                recorder.prepare()
+                recorder.start()
+            }.onSuccess {
+                recording = recorder to file
+            }.onFailure {
+                recorder.release()
+                file.delete()
+                scope.launch { snackbar.showSnackbar("Не удалось начать запись.") }
             }
-            val mime = context.contentResolver.getType(uri) ?: ""
-            val name = queryFileName(context, uri)
-            val type = when {
-                mime.startsWith("image/") -> MediaType.PHOTO
-                mime.startsWith("audio/") -> MediaType.AUDIO
-                else -> MediaType.VIDEO
-            }
-            val durationMs = if (type == MediaType.PHOTO) {
-                3000L
-            } else {
-                queryMediaDuration(context, uri).coerceAtLeast(1000L)
-            }
-            val asset = MediaAsset(
-                uriString = uri.toString(),
-                name = name,
-                type = type,
-                durationMs = durationMs
-            )
-            newAssets.add(asset)
-            if (type != MediaType.AUDIO) {
-                newClips.add(
-                    TimelineClip(
-                        assetId = asset.id,
-                        uriString = asset.uriString,
-                        name = asset.name,
-                        type = asset.type,
-                        trimStartMs = 0L,
-                        trimEndMs = durationMs,
-                        kenBurnsZoom = (type == MediaType.PHOTO)
-                    )
-                )
-            }
-        }
-
-        val updatedAudio = if (newAssets.any { it.type == MediaType.AUDIO }) {
-            project.audioClips + newAssets.filter { it.type == MediaType.AUDIO }
-        } else project.audioClips
-
-        onUpdateProject(
-            project.copy(
-                mediaBin = project.mediaBin + newAssets,
-                clips = project.clips + newClips,
-                audioClips = updatedAudio
-            )
-        )
-        activeSheet = EditorSheet.TIMELINE
-    }
-
-    // Microphone permission launcher for Voiceover
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val outDir = File(context.filesDir, "voiceovers").apply { mkdirs() }
-            val outFile = File(outDir, "voice_${System.currentTimeMillis()}.m4a")
-            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(context)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }
-            rec.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(48000)
-                setAudioEncodingBitRate(192000)
-                setOutputFile(outFile.absolutePath)
-                prepare()
-                start()
-            }
-            recorder = rec
-            activeVoiceFile = outFile
-            isRecordingVoice = true
         }
     }
 
-    val selectedClip = project.clips.find { it.id == selectedClipId }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Background)
-    ) {
-        // 1. Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.Close, contentDescription = "Выйти", tint = QCutColors.TextPrimary, modifier = Modifier.size(18.dp))
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = QCutColors.Surface,
-                    border = BorderStroke(1.dp, QCutColors.Hairline),
-                    modifier = Modifier.clickable {
-                        val all = SafeZoneMode.entries
-                        safeZone = all[(all.indexOf(safeZone) + 1) % all.size]
-                    }
-                ) {
-                    Text(
-                        "Рамка: ${safeZone.label}",
-                        fontSize = 11.sp,
-                        color = QCutColors.TextPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = QCutColors.Surface,
-                    border = BorderStroke(1.dp, QCutColors.Hairline),
-                    modifier = Modifier.clickable { onExport() }
-                ) {
-                    Text(
-                        "${project.exportConfig.resolutionLabel} ${project.exportConfig.fps}",
-                        fontSize = 11.sp,
-                        color = QCutColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-
-            Button(
-                onClick = onExport,
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(30.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = QCutColors.Accent)
-            ) {
-                Text("Экспорт", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    fun toggleRecording() {
+        val active = recording
+        if (active == null) {
+            player.pause()
+            microphone.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            val (recorder, file) = active
+            val recorded = runCatching { recorder.stop() }.isSuccess
+            recorder.release()
+            recording = null
+            val duration = if (recorded) mediaDuration(context, Uri.fromFile(file)) else null
+            if (duration != null) {
+                val asset = MediaAsset(uriString = Uri.fromFile(file).toString(), type = MediaType.AUDIO,
+                    name = "Озвучка ${project.audioClips.size + 1}", durationMs = duration)
+                onUpdateProject(project.copy(audioClips = project.audioClips + asset))
+            } else {
+                file.delete()
+                scope.launch { snackbar.showSnackbar("Запись слишком короткая или недоступна.") }
             }
         }
+    }
 
-        HorizontalDivider(color = QCutColors.Hairline)
+    fun exitEditor() {
+        if (recording != null) toggleRecording() else onBack()
+    }
 
-        // 2. Video Preview Player + Safe Zone Overlay
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.44f)
-                .background(Color.Black)
-                .padding(8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val aspect = project.aspectRatio.w.toFloat() / project.aspectRatio.h.toFloat()
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(aspect, matchHeightConstraintsFirst = true)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(QCutColors.Surface)
-                    .border(1.dp, QCutColors.Hairline, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
+    BackHandler { exitEditor() }
+
+    val visualPicker = { picker.launch(arrayOf("video/*", "image/*")) }
+    val selectedIndex = project.clips.indexOf(selected)
+    val clipStart = if (selectedIndex < 0) 0L else project.clips.take(selectedIndex).sumOf { it.previewDurationMs }
+    val splitOffset = position - clipStart
+    val canSplit = selected?.type == MediaType.VIDEO && splitOffset >= 200 && splitOffset <= selected.previewDurationMs - 200
+
+    fun replaceSelection(replacement: List<TimelineClip>) {
+        if (selectedIndex < 0) return
+        val clips = project.clips.toMutableList()
+        clips.removeAt(selectedIndex)
+        clips.addAll(selectedIndex, replacement)
+        selectedId = clips.getOrNull(selectedIndex.coerceAtMost(clips.lastIndex))?.id
+        onUpdateProject(project.copy(clips = clips))
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (project.clips.isNotEmpty()) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                player = exoPlayer
-                                useController = false
-                                layoutParams = FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clickable { mediaPicker.launch(arrayOf("video/*", "image/*", "audio/*")) }
-                            .padding(16.dp)
-                    ) {
-                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = QCutColors.Accent, modifier = Modifier.size(28.dp))
-                        Spacer(Modifier.height(6.dp))
-                        Text("Добавить видео или фото", fontSize = 11.sp, color = QCutColors.TextSecondary)
-                    }
+                IconButton(onClick = ::exitEditor) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "К проектам") }
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { showRename = true }.padding(4.dp)) {
+                    Text(project.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(project.aspectRatio.label, style = MaterialTheme.typography.labelMedium, color = QCutColors.TextSecondary)
                 }
-
-                // Active Caption Preview
-                if (project.captions.isNotEmpty()) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.78f),
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, QCutColors.Hairline),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 58.dp, start = 10.dp, end = 10.dp)
-                    ) {
-                        Text(
-                            text = project.captions.first().text,
-                            fontSize = 11.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                IconButton(onClick = { showGuides = true }) {
+                    Icon(Icons.Outlined.CropFree, "Безопасная зона", tint = if (safeZone == SafeZoneMode.OFF) QCutColors.TextSecondary else QCutColors.Accent)
                 }
-
-                SafeZoneOverlay(mode = safeZone)
+                Button(onClick = onExport, enabled = project.clips.isNotEmpty() && recording == null && !importing,
+                    shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                    Icon(Icons.Outlined.FileUpload, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Экспорт")
+                }
             }
-        }
 
-        // 3. Transport Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(40.dp)
-                .background(Color(0xFF0A0A0B))
-                .border(1.dp, QCutColors.Hairline)
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val curSec = currentPosMs / 1000
-            val totSec = project.totalDurationMs / 1000
-            Text(
-                "${String.format("%02d:%02d", curSec / 60, curSec % 60)} / ${String.format("%02d:%02d", totSec / 60, totSec % 60)}",
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = QCutColors.TextSecondary
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .clickable {
-                        if (isPlaying) {
-                            exoPlayer.pause()
-                            isPlaying = false
-                        } else {
-                            exoPlayer.play()
-                            isPlaying = true
+            val preview: @Composable (Modifier) -> Unit = { modifier ->
+                PreviewStage(project, player, safeZone, importing, visualPicker, modifier)
+            }
+            val workspace: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.Center) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                if (playing) player.pause() else {
+                                    if (player.playbackState == Player.STATE_ENDED) seekTo(0)
+                                    player.play()
+                                }
+                            },
+                            enabled = project.clips.isNotEmpty() && recording == null
+                        ) {
+                            Icon(if (playing) Icons.Outlined.PauseCircle else Icons.Outlined.PlayCircle,
+                                if (playing) "Пауза" else "Воспроизвести", Modifier.size(34.dp), tint = QCutColors.Accent)
                         }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(
-                    Icons.Outlined.ContentCut,
-                    contentDescription = "Разделить",
-                    tint = QCutColors.TextSecondary,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable {
-                            selectedClip?.let { clip ->
-                                val mid = (clip.trimStartMs + clip.trimEndMs) / 2
-                                if (mid > clip.trimStartMs + 200 && clip.trimEndMs > mid + 200) {
-                                    val first = clip.copy(trimEndMs = mid)
-                                    val second = clip.copy(id = java.util.UUID.randomUUID().toString(), trimStartMs = mid)
-                                    val idx = project.clips.indexOfFirst { it.id == clip.id }
-                                    val mutable = project.clips.toMutableList()
-                                    mutable[idx] = first
-                                    mutable.add(idx + 1, second)
-                                    onUpdateProject(project.copy(clips = mutable))
+                        Text(formatTime(position, tenths = true), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+                        Text(" / ${formatTime(total, tenths = true)}", color = QCutColors.TextSecondary, fontFamily = FontFamily.Monospace)
+                    }
+                    Slider(
+                        value = position.coerceAtMost(total).toFloat(),
+                        onValueChange = { seekTo(it.roundToLong()) },
+                        enabled = total > 0,
+                        valueRange = 0f..total.coerceAtLeast(1).toFloat(),
+                        modifier = Modifier.fillMaxWidth().height(38.dp)
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Таймлайн", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = visualPicker, enabled = !importing) { Icon(Icons.Outlined.Add, "Добавить клип", tint = QCutColors.Accent) }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(58.dp)) {
+                        items(project.clips, key = { it.id }) { clip ->
+                            val isSelected = clip.id == selected?.id
+                            Surface(
+                                onClick = {
+                                    selectedId = clip.id
+                                    seekTo(project.clips.takeWhile { it.id != clip.id }.sumOf { it.previewDurationMs })
+                                },
+                                modifier = Modifier.width((90 + clip.previewDurationMs / 400).coerceIn(90, 180).toInt().dp).fillMaxHeight(),
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isSelected) QCutColors.OnAccent else QCutColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, if (isSelected) QCutColors.Accent else QCutColors.Hairline)
+                            ) {
+                                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.Center) {
+                                    Text(clip.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(formatTime(clip.previewDurationMs, tenths = true), style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) QCutColors.Accent else QCutColors.TextSecondary)
                                 }
                             }
                         }
-                )
-                Icon(
-                    Icons.Outlined.DeleteOutline,
-                    contentDescription = "Удалить клип",
-                    tint = QCutColors.TextSecondary,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable {
-                            selectedClipId?.let { id ->
-                                onUpdateProject(project.copy(clips = project.clips.filterNot { it.id == id }))
-                            }
+                        if (project.clips.isEmpty()) item {
+                            Text("Добавьте видео или фото", Modifier.padding(vertical = 12.dp), color = QCutColors.TextSecondary)
                         }
-                )
+                    }
+                }
+            }
+
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                if (maxWidth > maxHeight && maxWidth >= 540.dp) {
+                    Row(Modifier.fillMaxSize()) {
+                        preview(Modifier.weight(1f).fillMaxHeight())
+                        workspace(Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        preview(Modifier.weight(1f).fillMaxWidth())
+                        workspace(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = QCutColors.Hairline)
+            Row(
+                Modifier.fillMaxWidth().background(QCutColors.Surface).padding(vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                EditorTool(Icons.Outlined.VideoLibrary, "Медиа") { panel = EditorPanel.MEDIA }
+                EditorTool(Icons.Outlined.GraphicEq, "Звук") { panel = EditorPanel.AUDIO }
+                EditorTool(Icons.Outlined.Timelapse, "Обрезать", selected != null) { showTrim = true }
+                EditorTool(Icons.Outlined.ContentCut, "Разделить", canSplit) {
+                    selected?.let { clip ->
+                        val splitAt = clip.trimStartMs + splitOffset
+                        replaceSelection(listOf(clip.copy(trimEndMs = splitAt),
+                            clip.copy(id = UUID.randomUUID().toString(), trimStartMs = splitAt)))
+                    }
+                }
+                EditorTool(Icons.Outlined.DeleteOutline, "Удалить", selected != null) { replaceSelection(emptyList()) }
             }
         }
-
-        // 4. Bottom Workspace Area (Timeline or Active Tool Sheet)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.56f)
-                .background(QCutColors.Background)
-        ) {
-            when (activeSheet) {
-                EditorSheet.TIMELINE -> TimelinePanel(
-                    project = project,
-                    selectedClipId = selectedClipId,
-                    onSelectClip = { selectedClipId = it },
-                    onAddMedia = { mediaPicker.launch(arrayOf("video/*", "image/*", "audio/*")) },
-                    onSelectSheet = { activeSheet = it }
-                )
-
-                EditorSheet.MEDIA -> MediaBinPanel(
-                    project = project,
-                    onImport = { mediaPicker.launch(arrayOf("video/*", "image/*", "audio/*")) },
-                    onAddAssetToTimeline = { asset ->
-                        if (asset.type == MediaType.AUDIO) {
-                            onUpdateProject(project.copy(audioClips = project.audioClips + asset))
-                        } else {
-                            val clip = TimelineClip(
-                                assetId = asset.id,
-                                uriString = asset.uriString,
-                                name = asset.name,
-                                type = asset.type,
-                                trimStartMs = 0L,
-                                trimEndMs = asset.durationMs,
-                                kenBurnsZoom = (asset.type == MediaType.PHOTO)
-                            )
-                            onUpdateProject(project.copy(clips = project.clips + clip))
-                        }
-                        activeSheet = EditorSheet.TIMELINE
-                    },
-                    onClose = { activeSheet = EditorSheet.TIMELINE }
-                )
-
-                EditorSheet.EDIT -> EditClipPanel(
-                    clip = selectedClip,
-                    onUpdateClip = { updated ->
-                        onUpdateProject(project.copy(clips = project.clips.map { if (it.id == updated.id) updated else it }))
-                    },
-                    onClose = { activeSheet = EditorSheet.TIMELINE }
-                )
-
-                EditorSheet.AUDIO -> VoiceStudioPanel(
-                    project = project,
-                    isRecording = isRecordingVoice,
-                    onToggleRecord = {
-                        if (isRecordingVoice) {
-                            runCatching {
-                                recorder?.stop()
-                                recorder?.release()
-                            }
-                            recorder = null
-                            isRecordingVoice = false
-                            activeVoiceFile?.let { f ->
-                                val asset = MediaAsset(
-                                    uriString = Uri.fromFile(f).toString(),
-                                    name = "Озвучка (${project.audioClips.size + 1})",
-                                    type = MediaType.AUDIO,
-                                    durationMs = 4000L
-                                )
-                                onUpdateProject(project.copy(audioClips = project.audioClips + asset))
-                            }
-                        } else {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
-                    },
-                    onUpdateAudio = { onUpdateProject(project.copy(audioSettings = it)) },
-                    onClose = { activeSheet = EditorSheet.TIMELINE }
-                )
-
-                EditorSheet.CAPTIONS -> CaptionsPanel(
-                    project = project,
-                    onOpenLanguagePicker = { showLangDialog = true },
-                    onSelectAnim = { onUpdateProject(project.copy(captionAnim = it)) },
-                    onGenerateDemoCaptions = {
-                        val cues = listOf(
-                            CaptionCue(startMs = 0L, endMs = 2200L, text = "Чистый звук без пауз"),
-                            CaptionCue(startMs = 2300L, endMs = 4500L, text = "Локальный монтаж в QCut")
-                        )
-                        onUpdateProject(project.copy(captions = cues))
-                    },
-                    onUpdateCueText = { cueId, newText ->
-                        onUpdateProject(project.copy(captions = project.captions.map {
-                            if (it.id == cueId) it.copy(text = newText) else it
-                        }))
-                    },
-                    onClose = { activeSheet = EditorSheet.TIMELINE }
-                )
-
-                EditorSheet.AI_HUB -> LocalAiHubPanel(
-                    statusNote = aiStatusNote,
-                    onRunTool = { toolName ->
-                        aiStatusNote = "$toolName: готово к обработке локально на устройстве"
-                    },
-                    onClose = { activeSheet = EditorSheet.TIMELINE }
-                )
-
-                EditorSheet.STYLE -> StyleFilterPanel(
-                    clip = selectedClip,
-                    onUpdateClip = { updated ->
-                        onUpdateProject(project.copy(clips = project.clips.map { if (it.id == updated.id) updated else it }))
-                    },
-                    onClose = { activeSheet = EditorSheet.TIMELINE }
-                )
-            }
-        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 62.dp))
     }
 
-    if (showLangDialog) {
-        QCutSelectionDialog(
-            title = "Язык распознавания (30+ стран)",
-            options = listOf(
-                "Русский (RU)", "English (US/UK)", "Українська (UA)",
-                "Deutsch (DE)", "Español (ES)", "Français (FR)",
-                "Italiano (IT)", "Türkçe (TR)", "日本語 (JP)", "한국어 (KR)", "中文 (CN)"
-            ),
-            selectedOption = project.captionLanguage,
-            onSelect = { onUpdateProject(project.copy(captionLanguage = it)) },
-            onDismiss = { showLangDialog = false }
+    if (showGuides) {
+        QCutSelectionDialog("Безопасная зона", SafeZoneMode.entries.map { it.label }, safeZone.label,
+            onSelect = { label -> safeZone = SafeZoneMode.entries.first { it.label == label } },
+            onDismiss = { showGuides = false })
+    }
+    if (showTrim && selected != null) {
+        val sourceDuration = project.mediaBin.find { it.id == selected.assetId }?.durationMs
+            ?.coerceAtLeast(selected.trimEndMs) ?: selected.trimEndMs
+        TrimDialog(selected, sourceDuration, onDismiss = { showTrim = false }, onApply = {
+            showTrim = false
+            replaceSelection(listOf(it))
+        })
+    }
+    if (showRename) {
+        var name by rememberSaveable { mutableStateOf(project.name) }
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text("Название проекта") },
+            text = { OutlinedTextField(name, { name = it.take(80) }, singleLine = true, label = { Text("Название") }) },
+            confirmButton = {
+                Button(enabled = name.isNotBlank(), onClick = {
+                    showRename = false
+                    onUpdateProject(project.copy(name = name.trim()))
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { showRename = false }) { Text("Отмена") } }
+        )
+    }
+
+    panel?.let { active ->
+        val audio = active == EditorPanel.AUDIO
+        AssetSheet(
+            title = if (audio) "Звук проекта" else "Медиатека",
+            assets = if (audio) project.audioClips else project.mediaBin.filter { it.type != MediaType.AUDIO },
+            audio = audio,
+            importing = importing,
+            recording = recording != null,
+            onDismiss = { if (recording == null) panel = null },
+            onImport = { if (audio) picker.launch(arrayOf("audio/*")) else visualPicker() },
+            onRecord = ::toggleRecording,
+            onAsset = { asset ->
+                if (audio) {
+                    onUpdateProject(project.copy(audioClips = project.audioClips.filterNot { it.id == asset.id }))
+                } else {
+                    val clip = asset.toClip()
+                    selectedId = clip.id
+                    position = total
+                    onUpdateProject(project.copy(clips = project.clips + clip))
+                    panel = null
+                }
+            }
         )
     }
 }
 
 @Composable
-private fun TimelinePanel(
+private fun PreviewStage(
     project: QCutProject,
-    selectedClipId: String?,
-    onSelectClip: (String) -> Unit,
-    onAddMedia: () -> Unit,
-    onSelectSheet: (EditorSheet) -> Unit
+    player: ExoPlayer,
+    safeZone: SafeZoneMode,
+    importing: Boolean,
+    onImport: () -> Unit,
+    modifier: Modifier
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Captions track
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(QCutColors.Surface)
-                    .border(1.dp, QCutColors.Hairline, RoundedCornerShape(6.dp))
-                    .clickable { onSelectSheet(EditorSheet.CAPTIONS) }
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    project.captions.firstOrNull()?.text ?: "T Добавить или распознать субтитры",
-                    fontSize = 10.sp,
-                    color = if (project.captions.isNotEmpty()) QCutColors.TextPrimary else QCutColors.TextSecondary
+    BoxWithConstraints(modifier.padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+        .background(QCutColors.Stage).padding(6.dp), contentAlignment = Alignment.Center) {
+        val ratio = project.aspectRatio.w.toFloat() / project.aspectRatio.h
+        val frameWidth = maxOf(0.dp, minOf(maxWidth, maxHeight * ratio))
+        val showEmptyLabel = frameWidth >= 90.dp && maxHeight >= 80.dp
+        Box(Modifier.width(frameWidth).aspectRatio(ratio)
+            .clip(RoundedCornerShape(8.dp)).background(if (project.clips.isEmpty()) QCutColors.Surface else Color.Black),
+            contentAlignment = Alignment.Center) {
+            if (project.clips.isNotEmpty()) {
+                AndroidView(
+                    factory = { context -> PlayerView(context).apply { useController = false; this.player = player } },
+                    modifier = Modifier.fillMaxSize(),
+                    onRelease = { it.player = null }
                 )
-                Text(project.captionLanguage.take(2), fontSize = 9.sp, color = QCutColors.Accent)
-            }
-
-            // Main Video + Photo Track
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                project.clips.forEach { clip ->
-                    val isSel = clip.id == selectedClipId
-                    Box(
-                        modifier = Modifier
-                            .width(120.dp)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(QCutColors.SurfaceElevated)
-                            .border(
-                                1.5.dp,
-                                if (isSel) QCutColors.Accent else QCutColors.Hairline,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onSelectClip(clip.id) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxSize()) {
-                            Text(clip.name, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${if (clip.type == MediaType.PHOTO) "Фото" else "Видео"} • ${String.format("%.1fс", clip.effectiveDurationMs / 1000f)}",
-                                fontSize = 9.sp,
-                                color = QCutColors.TextSecondary
-                            )
-                        }
+                SafeZoneOverlay(safeZone)
+            } else if (importing) {
+                CircularProgressIndicator(Modifier.size(24.dp))
+            } else {
+                Column(
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onImport).padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Outlined.AddPhotoAlternate, "Добавить видео или фото", Modifier.size(30.dp), tint = QCutColors.Accent)
+                    if (showEmptyLabel) {
+                        Text("Добавить", style = MaterialTheme.typography.labelMedium, color = QCutColors.TextSecondary)
                     }
                 }
-
-                Box(
-                    modifier = Modifier
-                        .size(38.dp, 46.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(QCutColors.Surface)
-                        .border(1.dp, QCutColors.Hairline, RoundedCornerShape(10.dp))
-                        .clickable { onAddMedia() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("+", fontSize = 18.sp, color = QCutColors.Accent, fontWeight = FontWeight.Bold)
-                }
             }
-
-            // Audio / Voiceover Track
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(QCutColors.Surface)
-                    .border(1.dp, QCutColors.Hairline, RoundedCornerShape(8.dp))
-                    .clickable { onSelectSheet(EditorSheet.AUDIO) }
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    project.audioClips.lastOrNull()?.name ?: "Аудио / Запись озвучки",
-                    fontSize = 10.sp,
-                    color = QCutColors.TextPrimary
-                )
-                Text(
-                    if (project.audioSettings.autoDuckingEnabled) "Ducking -${project.audioSettings.duckingDb} дБ" else "Без дакинга",
-                    fontSize = 9.sp,
-                    color = QCutColors.Accent
-                )
-            }
-        }
-
-        // Redesigned 6-Category Bottom Toolbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF0D0D0F))
-                .border(1.dp, QCutColors.Hairline)
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            ToolbarTab(Icons.Outlined.AddBox, "Медиа") { onSelectSheet(EditorSheet.MEDIA) }
-            ToolbarTab(Icons.Outlined.ContentCut, "Монтаж") { onSelectSheet(EditorSheet.EDIT) }
-            ToolbarTab(Icons.Outlined.Mic, "Аудио") { onSelectSheet(EditorSheet.AUDIO) }
-            ToolbarTab(Icons.Outlined.Title, "Текст") { onSelectSheet(EditorSheet.CAPTIONS) }
-            ToolbarTab(Icons.Outlined.AutoAwesome, "ИИ") { onSelectSheet(EditorSheet.AI_HUB) }
-            ToolbarTab(Icons.Outlined.Tune, "Стиль") { onSelectSheet(EditorSheet.STYLE) }
         }
     }
 }
 
 @Composable
-private fun ToolbarTab(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun EditorTool(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val tint = if (enabled) QCutColors.TextPrimary else QCutColors.TextSecondary.copy(alpha = 0.48f)
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(9.dp)).clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 5.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = label, tint = QCutColors.TextPrimary, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.height(3.dp))
-        Text(label, fontSize = 10.sp, color = QCutColors.TextSecondary)
+        Icon(icon, null, Modifier.size(21.dp), tint = tint)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaBinPanel(
-    project: QCutProject,
+private fun AssetSheet(
+    title: String,
+    assets: List<MediaAsset>,
+    audio: Boolean,
+    importing: Boolean,
+    recording: Boolean,
+    onDismiss: () -> Unit,
     onImport: () -> Unit,
-    onAddAssetToTimeline: (MediaAsset) -> Unit,
-    onClose: () -> Unit
+    onRecord: () -> Unit,
+    onAsset: (MediaAsset) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Surface)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Медиатека проекта (${project.mediaBin.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("+ Импорт", fontSize = 12.sp, color = QCutColors.Accent, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onImport() })
-                Text("Готово", fontSize = 12.sp, color = QCutColors.TextSecondary, modifier = Modifier.clickable { onClose() })
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = QCutColors.Surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                if (audio) Text("Дорожки звучат в экспортированном видео с начала проекта.",
+                    style = MaterialTheme.typography.bodySmall, color = QCutColors.TextSecondary)
             }
-        }
-        HorizontalDivider(color = QCutColors.Hairline)
-
-        if (project.mediaBin.isEmpty()) {
-            QCutCard(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                Text("Нажмите «+ Импорт», чтобы добавить фото, видео или музыку в проект.", fontSize = 12.sp, color = QCutColors.TextSecondary)
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(project.mediaBin) { asset ->
-                    QCutCard(onClick = { onAddAssetToTimeline(asset) }) {
-                        Text(asset.type.name, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = QCutColors.Accent)
-                        Spacer(Modifier.height(4.dp))
-                        Text(asset.name, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${asset.durationMs / 1000}с • +", fontSize = 9.sp, color = QCutColors.TextSecondary)
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onImport, enabled = !importing && !recording) {
+                        Icon(Icons.Outlined.Add, null)
+                        Text(if (audio) "Добавить звук" else "Импортировать")
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditClipPanel(
-    clip: TimelineClip?,
-    onUpdateClip: (TimelineClip) -> Unit,
-    onClose: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Surface)
-            .padding(12.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Монтаж клипа", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Готово", fontSize = 12.sp, color = QCutColors.Accent, modifier = Modifier.clickable { onClose() })
-        }
-        HorizontalDivider(color = QCutColors.Hairline)
-        if (clip == null) {
-            Text("Выберите клип на таймлайне.", fontSize = 12.sp, color = QCutColors.TextSecondary)
-        } else {
-            QCutCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Скорость", fontSize = 12.sp)
-                    Text("${String.format("%.1fx", clip.speed)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = QCutColors.Accent)
-                }
-                Slider(
-                    value = clip.speed,
-                    onValueChange = { onUpdateClip(clip.copy(speed = it)) },
-                    valueRange = 0.2f..4.0f,
-                    colors = SliderDefaults.colors(thumbColor = QCutColors.Accent, activeTrackColor = QCutColors.Accent)
-                )
-            }
-            if (clip.type == MediaType.PHOTO) {
-                QCutCard {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text("Движение фото (Ken Burns)", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            Text("Плавный зум на фотографии", fontSize = 10.sp, color = QCutColors.TextSecondary)
+                    if (audio) {
+                        OutlinedButton(onClick = onRecord, enabled = !importing) {
+                            Icon(if (recording) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (recording) "Остановить" else "Записать")
                         }
-                        Switch(
-                            checked = clip.kenBurnsZoom,
-                            onCheckedChange = { onUpdateClip(clip.copy(kenBurnsZoom = it)) },
-                            colors = SwitchDefaults.colors(checkedTrackColor = QCutColors.Accent)
-                        )
+                    }
+                }
+            }
+            items(assets) { asset ->
+                QCutCard(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(when (asset.type) {
+                            MediaType.AUDIO -> Icons.Outlined.AudioFile
+                            MediaType.VIDEO -> Icons.Outlined.VideoFile
+                            MediaType.PHOTO -> Icons.Outlined.Image
+                        }, null, tint = QCutColors.Lavender)
+                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                            Text(asset.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(formatTime(asset.durationMs, tenths = true), style = MaterialTheme.typography.labelSmall,
+                                color = QCutColors.TextSecondary)
+                        }
+                        IconButton(onClick = { onAsset(asset) }, enabled = !recording) {
+                            Icon(if (audio) Icons.Outlined.DeleteOutline else Icons.Outlined.Add,
+                                if (audio) "Убрать из проекта" else "Добавить на таймлайн")
+                        }
                     }
                 }
             }
@@ -813,299 +528,65 @@ private fun EditClipPanel(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VoiceStudioPanel(
-    project: QCutProject,
-    isRecording: Boolean,
-    onToggleRecord: () -> Unit,
-    onUpdateAudio: (AudioSettings) -> Unit,
-    onClose: () -> Unit
-) {
-    val audio = project.audioSettings
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Surface)
-            .padding(12.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Озвучка и студия голоса", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Готово", fontSize = 12.sp, color = QCutColors.Accent, modifier = Modifier.clickable { onClose() })
-        }
-        HorizontalDivider(color = QCutColors.Hairline)
-
-        QCutCard {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text(if (isRecording) "Идёт запись голоса..." else "Записать озвучку поверх видео", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text("48 кГц AAC • Сохраняется локально", fontSize = 10.sp, color = QCutColors.TextSecondary)
-                }
-                Button(
-                    onClick = onToggleRecord,
-                    colors = ButtonDefaults.buttonColors(containerColor = if (isRecording) QCutColors.Danger else QCutColors.Accent),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text(if (isRecording) "Стоп" else "Запись", fontSize = 11.sp)
+private fun TrimDialog(clip: TimelineClip, duration: Long, onDismiss: () -> Unit, onApply: (TimelineClip) -> Unit) {
+    val maxDuration = if (clip.type == MediaType.PHOTO) maxOf(duration, 15_000L) else duration.coerceAtLeast(1)
+    var start by remember(clip) { mutableLongStateOf(clip.trimStartMs) }
+    var end by remember(clip) { mutableLongStateOf(clip.trimEndMs) }
+    val minLength = minOf(200L, maxDuration)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (clip.type == MediaType.PHOTO) "Длительность фото" else "Обрезать клип") },
+        text = {
+            Column {
+                Text("${formatTime(start, tenths = true)} – ${formatTime(end, tenths = true)}", fontFamily = FontFamily.Monospace)
+                if (clip.type == MediaType.PHOTO) {
+                    Slider((end - start).toFloat().coerceIn(minLength.toFloat(), maxDuration.toFloat()), {
+                        start = 0
+                        end = it.roundToLong()
+                    }, valueRange = minLength.toFloat()..maxDuration.toFloat())
+                } else {
+                    RangeSlider(start.toFloat()..end.toFloat(), {
+                        start = it.start.roundToLong()
+                        end = it.endInclusive.roundToLong()
+                    }, valueRange = 0f..maxDuration.toFloat())
                 }
             }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Диктор", "Подкаст", "Чистый", "Тёплый").forEach { preset ->
-                val isSel = audio.voicePreset == preset
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSel) QCutColors.Accent else QCutColors.SurfaceElevated)
-                        .clickable { onUpdateAudio(audio.copy(voicePreset = preset)) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(preset, fontSize = 11.sp, color = if (isSel) Color.White else QCutColors.TextSecondary)
-                }
-            }
-        }
-
-        QCutCard {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Приглушение музыки (Auto-Ducking)", fontSize = 11.sp)
-                Text("-${audio.duckingDb} дБ", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = QCutColors.Accent)
-            }
-            Slider(
-                value = audio.duckingDb.toFloat(),
-                onValueChange = { onUpdateAudio(audio.copy(duckingDb = it.toInt())) },
-                valueRange = 3f..24f,
-                colors = SliderDefaults.colors(thumbColor = QCutColors.Accent, activeTrackColor = QCutColors.Accent)
-            )
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QCutCard(modifier = Modifier.weight(1f)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Шумодав", fontSize = 11.sp)
-                    Switch(checked = audio.rnnoiseEnabled, onCheckedChange = { onUpdateAudio(audio.copy(rnnoiseEnabled = it)) })
-                }
-            }
-            QCutCard(modifier = Modifier.weight(1f)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("De-Esser", fontSize = 11.sp)
-                    Switch(checked = audio.deEsserEnabled, onCheckedChange = { onUpdateAudio(audio.copy(deEsserEnabled = it)) })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CaptionsPanel(
-    project: QCutProject,
-    onOpenLanguagePicker: () -> Unit,
-    onSelectAnim: (SubtitleAnim) -> Unit,
-    onGenerateDemoCaptions: () -> Unit,
-    onUpdateCueText: (String, String) -> Unit,
-    onClose: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Surface)
-            .padding(12.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Автосубтитры и Анимации", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Готово", fontSize = 12.sp, color = QCutColors.Accent, modifier = Modifier.clickable { onClose() })
-        }
-        HorizontalDivider(color = QCutColors.Hairline)
-
-        QCutCard(onClick = onOpenLanguagePicker) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Язык речи (Whisper AI)", fontSize = 11.sp, color = QCutColors.TextSecondary)
-                Text("${project.captionLanguage} ▾", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = QCutColors.Accent)
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            SubtitleAnim.entries.forEach { anim ->
-                val isSel = anim == project.captionAnim
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSel) QCutColors.Accent else QCutColors.SurfaceElevated)
-                        .clickable { onSelectAnim(anim) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                ) {
-                    Text(anim.label, fontSize = 11.sp, color = if (isSel) Color.White else QCutColors.TextSecondary)
-                }
-            }
-        }
-
-        if (project.captions.isEmpty()) {
-            Button(
-                onClick = onGenerateDemoCaptions,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = QCutColors.Accent)
-            ) {
-                Text("Создать субтитры (Офлайн)", fontSize = 12.sp)
-            }
-        } else {
-            project.captions.forEach { cue ->
-                QCutCard {
-                    OutlinedTextField(
-                        value = cue.text,
-                        onValueChange = { onUpdateCueText(cue.id, it) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = Color.White)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalAiHubPanel(
-    statusNote: String?,
-    onRunTool: (String) -> Unit,
-    onClose: () -> Unit
-) {
-    val tools = listOf(
-        "Вырезка пауз и «эээ»" to "Silero VAD + Whisper",
-        "Трекинг персонажа" to "Auto-Reframe 9:16",
-        "Удаление фона" to "Без зелёного экрана",
-        "Beat-Sync (в такт)" to "Нарезка под бит",
-        "Улучшение качества" to "AI Upscale + Denoise",
-        "ИИ-цветокоррекция" to "Автобаланс и тон кожи",
-        "Плавное слоу-мо" to "Optical Flow 60fps",
-        "Нарезка по сценам" to "Автопоиск склеек"
+        },
+        confirmButton = { Button(enabled = end - start >= minLength,
+            onClick = { onApply(clip.copy(trimStartMs = start, trimEndMs = end)) }) { Text("Применить") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Surface)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Локальный ИИ (Офлайн)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Закрыть", fontSize = 12.sp, color = QCutColors.Accent, modifier = Modifier.clickable { onClose() })
-        }
-        if (statusNote != null) {
-            Text(statusNote, fontSize = 11.sp, color = QCutColors.Accent)
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(tools) { (title, sub) ->
-                QCutCard(onClick = { onRunTool(title) }) {
-                    Text(title, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    Text(sub, fontSize = 9.sp, color = QCutColors.TextSecondary)
-                }
-            }
-        }
-    }
 }
 
-@Composable
-private fun StyleFilterPanel(
-    clip: TimelineClip?,
-    onUpdateClip: (TimelineClip) -> Unit,
-    onClose: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Surface)
-            .padding(12.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Фильтры, Резкость и Цвет", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Готово", fontSize = 12.sp, color = QCutColors.Accent, modifier = Modifier.clickable { onClose() })
-        }
-        HorizontalDivider(color = QCutColors.Hairline)
+private fun MediaAsset.toClip() = TimelineClip(
+    assetId = id, uriString = uriString, name = name, type = type, trimEndMs = durationMs
+)
 
-        if (clip == null) {
-            Text("Добавьте видео или фото на таймлайн.", fontSize = 12.sp, color = QCutColors.TextSecondary)
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FilterPreset.entries.forEach { preset ->
-                    val isSel = clip.filter == preset
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSel) QCutColors.Accent else QCutColors.SurfaceElevated)
-                            .clickable { onUpdateClip(clip.copy(filter = preset)) }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Text(preset.label, fontSize = 11.sp, color = if (isSel) Color.White else QCutColors.TextSecondary)
-                    }
-                }
-            }
-
-            QCutCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Резкость (Sharpness)", fontSize = 11.sp)
-                    Text("+${clip.sharpness.toInt()}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = QCutColors.Accent)
-                }
-                Slider(
-                    value = clip.sharpness,
-                    onValueChange = { onUpdateClip(clip.copy(sharpness = it)) },
-                    valueRange = 0f..100f,
-                    colors = SliderDefaults.colors(thumbColor = QCutColors.Accent, activeTrackColor = QCutColors.Accent)
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Контраст", fontSize = 11.sp)
-                    Text("${clip.contrast.toInt()}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = QCutColors.Accent)
-                }
-                Slider(
-                    value = clip.contrast,
-                    onValueChange = { onUpdateClip(clip.copy(contrast = it)) },
-                    valueRange = -50f..50f,
-                    colors = SliderDefaults.colors(thumbColor = QCutColors.Accent, activeTrackColor = QCutColors.Accent)
-                )
-            }
-        }
+private fun readAsset(context: Context, uri: Uri): MediaAsset? = runCatching {
+    val resolver = context.contentResolver
+    val mime = resolver.getType(uri).orEmpty()
+    val type = when {
+        mime.startsWith("image/") -> MediaType.PHOTO
+        mime.startsWith("audio/") -> MediaType.AUDIO
+        mime.startsWith("video/") -> MediaType.VIDEO
+        else -> return null
     }
-}
+    val duration = if (type == MediaType.PHOTO) 3000L else mediaDuration(context, uri) ?: return null
+    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    } ?: "Медиа"
+    resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    MediaAsset(uriString = uri.toString(), name = name, type = type, durationMs = duration)
+}.getOrNull()
 
-private fun queryFileName(context: android.content.Context, uri: Uri): String {
-    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (idx >= 0 && cursor.moveToFirst()) {
-            return cursor.getString(idx) ?: "Клип"
-        }
-    }
-    return uri.lastPathSegment ?: "Клип"
-}
-
-private fun queryMediaDuration(context: android.content.Context, uri: Uri): Long {
-    return runCatching {
-        val retriever = MediaMetadataRetriever()
+private fun mediaDuration(context: Context, uri: Uri): Long? = runCatching {
+    val retriever = MediaMetadataRetriever()
+    try {
         retriever.setDataSource(context, uri)
-        val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 3000L
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+    } finally {
         retriever.release()
-        dur
-    }.getOrDefault(3000L)
-}
+    }
+}.getOrNull()

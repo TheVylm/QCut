@@ -26,35 +26,41 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.qcut.editor.model.SafeZoneMode
 import com.qcut.editor.ui.theme.QCutColors
+import java.util.Locale
+
+fun formatTime(milliseconds: Long, tenths: Boolean = false): String {
+    val seconds = milliseconds / 1000
+    val time = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+    return if (tenths) "$time.${milliseconds % 1000 / 100}" else time
+}
 
 @Composable
 fun QCutLogoMark(size: Dp = 32.dp) {
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
-            .background(QCutColors.Surface)
-            .border(1.dp, QCutColors.Hairline, RoundedCornerShape(8.dp)),
+            .clip(RoundedCornerShape(11.dp))
+            .background(QCutColors.Accent),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(size * 0.62f)) {
             val r = this.size.minDimension * 0.36f
             val center = Offset(this.size.width * 0.45f, this.size.height * 0.45f)
             drawCircle(
-                color = QCutColors.TextPrimary,
+                color = QCutColors.OnAccent,
                 radius = r,
                 center = center,
                 style = Stroke(width = this.size.minDimension * 0.13f)
             )
             drawLine(
-                color = QCutColors.Accent,
+                color = QCutColors.OnAccent,
                 start = Offset(center.x + r * 0.45f, center.y + r * 0.45f),
                 end = Offset(this.size.width * 0.88f, this.size.height * 0.88f),
                 strokeWidth = this.size.minDimension * 0.14f,
                 cap = StrokeCap.Round
             )
             drawCircle(
-                color = QCutColors.TextPrimary,
+                color = QCutColors.OnAccent,
                 radius = this.size.minDimension * 0.08f,
                 center = center
             )
@@ -65,16 +71,14 @@ fun QCutLogoMark(size: Dp = 32.dp) {
 @Composable
 fun QCutCard(
     modifier: Modifier = Modifier,
-    selected: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val borderColor = if (selected) QCutColors.Accent else QCutColors.Hairline
     Surface(
         modifier = modifier.then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         shape = RoundedCornerShape(14.dp),
         color = QCutColors.Surface,
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(1.dp, QCutColors.Hairline)
     ) {
         Column(modifier = Modifier.padding(12.dp), content = content)
     }
@@ -152,9 +156,6 @@ fun SafeZoneOverlay(mode: SafeZoneMode, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Custom Apple-style modal picker (replaces native Android/browser dropdowns).
- */
 @Composable
 fun QCutSelectionDialog(
     title: String,

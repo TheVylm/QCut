@@ -3,9 +3,15 @@ package com.qcut.editor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import com.qcut.editor.data.ProjectRepository
 import com.qcut.editor.model.QCutProject
@@ -16,84 +22,67 @@ import com.qcut.editor.ui.screens.RenderScreen
 import com.qcut.editor.ui.theme.QCutColors
 import com.qcut.editor.ui.theme.QCutTheme
 
-enum class AppScreen { HOME, EDITOR, EXPORT, RENDER }
+private enum class AppScreen { HOME, EDITOR, EXPORT, RENDER }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val repository = ProjectRepository(applicationContext)
 
         setContent {
             QCutTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = QCutColors.Background) {
-                    var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
-                    var projects by remember { mutableStateOf(repository.listProjects()) }
-                    var activeProject by remember { mutableStateOf<QCutProject?>(null) }
-
-                    fun saveAndRefresh(proj: QCutProject) {
-                        activeProject = proj
-                        repository.saveProject(proj)
-                        projects = repository.listProjects()
-                    }
-
-                    when (currentScreen) {
-                        AppScreen.HOME -> HomeScreen(
-                            projects = projects,
-                            onCreateProject = { ratio ->
-                                val newProj = QCutProject(
-                                    name = "Проект ${projects.size + 1}",
-                                    aspectRatio = ratio
-                                )
-                                saveAndRefresh(newProj)
-                                currentScreen = AppScreen.EDITOR
-                            },
-                            onOpenProject = { proj ->
-                                activeProject = proj
-                                currentScreen = AppScreen.EDITOR
-                            },
-                            onDeleteProject = { proj ->
-                                repository.deleteProject(proj.id)
-                                projects = repository.listProjects()
-                            }
-                        )
-
-                        AppScreen.EDITOR -> {
-                            val proj = activeProject
-                            if (proj != null) {
-                                EditorScreen(
-                                    project = proj,
-                                    onUpdateProject = { saveAndRefresh(it) },
-                                    onBack = { currentScreen = AppScreen.HOME },
-                                    onExport = { currentScreen = AppScreen.EXPORT }
-                                )
-                            }
-                        }
-
-                        AppScreen.EXPORT -> {
-                            val proj = activeProject
-                            if (proj != null) {
-                                ExportScreen(
-                                    project = proj,
-                                    onUpdateConfig = { cfg -> saveAndRefresh(proj.copy(exportConfig = cfg)) },
-                                    onBack = { currentScreen = AppScreen.EDITOR },
-                                    onStartRender = { currentScreen = AppScreen.RENDER }
-                                )
-                            }
-                        }
-
-                        AppScreen.RENDER -> {
-                            val proj = activeProject
-                            if (proj != null) {
-                                RenderScreen(
-                                    project = proj,
-                                    onDone = { currentScreen = AppScreen.EDITOR },
-                                    onCancel = { currentScreen = AppScreen.EXPORT }
-                                )
-                            }
-                        }
+                Surface(Modifier.fillMaxSize(), color = QCutColors.Background) {
+                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                        QCutApp(repository)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QCutApp(repository: ProjectRepository) {
+    var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+    var activeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var projects by remember { mutableStateOf(repository.listProjects()) }
+    val project = projects.find { it.id == activeId }
+
+    fun saveProject(updated: QCutProject) {
+        val saved = repository.saveProject(updated)
+        activeId = saved.id
+        projects = listOf(saved) + projects.filterNot { it.id == saved.id }
+    }
+
+    if (screen == AppScreen.HOME || project == null) {
+        HomeScreen(
+            projects = projects,
+            onCreateProject = { ratio ->
+                val names = projects.map { it.name }.toSet()
+                val name = generateSequence(1) { it + 1 }.map { "Проект $it" }.first { it !in names }
+                saveProject(QCutProject(name = name, aspectRatio = ratio))
+                screen = AppScreen.EDITOR
+            },
+            onOpenProject = {
+                activeId = it.id
+                screen = AppScreen.EDITOR
+            },
+            onDeleteProject = {
+                repository.deleteProject(it.id)
+                projects = repository.listProjects()
+            }
+        )
+        return
+    }
+
+    when (screen) {
+        AppScreen.HOME -> Unit
+        AppScreen.EDITOR -> EditorScreen(project, ::saveProject,
+            onBack = { screen = AppScreen.HOME }, onExport = { screen = AppScreen.EXPORT })
+        AppScreen.EXPORT -> ExportScreen(project, onUpdateConfig = { saveProject(project.copy(exportConfig = it)) },
+            onBack = { screen = AppScreen.EDITOR }, onStartRender = { screen = AppScreen.RENDER })
+        AppScreen.RENDER -> RenderScreen(project, onDone = { screen = AppScreen.EDITOR },
+            onCancel = { screen = AppScreen.EXPORT })
     }
 }

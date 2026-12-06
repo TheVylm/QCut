@@ -1,25 +1,36 @@
 package com.qcut.editor.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.qcut.editor.engine.dimensions
+import com.qcut.editor.engine.previewDurationMs
 import com.qcut.editor.model.ExportConfig
 import com.qcut.editor.model.QCutProject
 import com.qcut.editor.ui.components.QCutCard
+import com.qcut.editor.ui.components.formatTime
 import com.qcut.editor.ui.theme.QCutColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExportScreen(
     project: QCutProject,
@@ -27,182 +38,89 @@ fun ExportScreen(
     onBack: () -> Unit,
     onStartRender: () -> Unit
 ) {
-    val cfg = project.exportConfig
-    val estimatedMb = remember(project.totalDurationMs, cfg.bitrateMbps) {
-        val secs = (project.totalDurationMs / 1000.0).coerceAtLeast(1.0)
-        ((secs * cfg.bitrateMbps) / 8.0).toInt().coerceAtLeast(1)
+    val context = LocalContext.current
+    val config = project.exportConfig
+    val (width, height) = config.dimensions(project.aspectRatio)
+    var denied by remember { mutableStateOf(false) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        denied = !allowed
+        if (allowed) onStartRender()
     }
+    BackHandler(onBack = onBack)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(QCutColors.Background)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 630.dp).fillMaxHeight().padding(horizontal = 18.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "К монтажу") }
+                Text("Экспорт", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text("← Назад", fontSize = 13.sp, color = QCutColors.TextSecondary, modifier = Modifier.clickable { onBack() })
-                Text("Экспорт видео", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.width(48.dp))
-            }
-
-            QCutCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("${project.name}.mp4", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        val sec = project.totalDurationMs / 1000
-                        Text(
-                            "${String.format("%02d:%02d", sec / 60, sec % 60)} • ${project.aspectRatio.label} • В галерею",
-                            fontSize = 11.sp,
-                            color = QCutColors.TextSecondary
-                        )
-                    }
-                    Text("~$estimatedMb МБ", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = QCutColors.Accent)
-                }
-            }
-
-            // Resolution
-            QCutCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Разрешение", fontSize = 12.sp, color = QCutColors.TextSecondary)
-                    Text(cfg.resolutionLabel, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("720p", "1080p", "2K", "4K").forEach { res ->
-                        OptionChip(
-                            label = res,
-                            selected = cfg.resolutionLabel == res,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onUpdateConfig(cfg.copy(resolutionLabel = res)) }
-                        )
+                QCutCard(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Icon(Icons.Outlined.Movie, null, tint = QCutColors.Lavender, modifier = Modifier.size(32.dp))
+                        Column {
+                            Text(project.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "MP4 · $width × $height · ${formatTime(project.clips.sumOf { it.previewDurationMs }, tenths = true)}",
+                                style = MaterialTheme.typography.bodySmall, color = QCutColors.TextSecondary
+                            )
+                        }
                     }
                 }
-            }
-
-            // FPS
-            QCutCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Частота кадров (FPS)", fontSize = 12.sp, color = QCutColors.TextSecondary)
-                    Text("${cfg.fps} fps", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(24, 25, 30, 60, 120).forEach { fps ->
-                        OptionChip(
-                            label = "$fps",
-                            selected = cfg.fps == fps,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onUpdateConfig(cfg.copy(fps = fps)) }
-                        )
+                QCutCard(Modifier.fillMaxWidth()) {
+                    Text("Разрешение", style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("720p", "1080p", "2K", "4K").forEach { resolution ->
+                            FilterChip(selected = config.resolutionLabel == resolution, label = { Text(resolution) },
+                                onClick = { onUpdateConfig(config.copy(resolutionLabel = resolution)) })
+                        }
                     }
                 }
-            }
-
-            // Bitrate & Codec
-            QCutCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Битрейт (VBR)", fontSize = 12.sp, color = QCutColors.TextSecondary)
-                    Text("${cfg.bitrateMbps} Мбит/с", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                }
-                Slider(
-                    value = cfg.bitrateMbps.toFloat(),
-                    onValueChange = { onUpdateConfig(cfg.copy(bitrateMbps = it.toInt())) },
-                    valueRange = 5f..100f,
-                    colors = SliderDefaults.colors(thumbColor = QCutColors.Accent, activeTrackColor = QCutColors.Accent)
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("H.264", "HEVC", "AV1").forEach { codec ->
-                        OptionChip(
-                            label = codec,
-                            selected = cfg.codec == codec,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onUpdateConfig(cfg.copy(codec = codec)) }
-                        )
+                QCutCard(Modifier.fillMaxWidth()) {
+                    Text("Видеокодек", style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("H.264", "HEVC").forEach { codec ->
+                            FilterChip(selected = if (codec == "H.264") config.codec != "HEVC" else config.codec == codec,
+                                label = { Text(codec) }, onClick = { onUpdateConfig(config.copy(codec = codec)) })
+                        }
                     }
+                    Text("H.264 подходит для большинства телефонов и приложений.", style = MaterialTheme.typography.bodySmall,
+                        color = QCutColors.TextSecondary)
                 }
-            }
-
-            // Audio & Color
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QCutCard(modifier = Modifier.weight(1f)) {
-                    Text("Аудио-поток", fontSize = 11.sp, color = QCutColors.TextSecondary)
-                    Spacer(Modifier.height(2.dp))
-                    Text("AAC ${cfg.audioBitrateKbps} kbps • 48 кГц", fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                }
-                QCutCard(modifier = Modifier.weight(1f)) {
-                    Text("Цвет и HDR", fontSize = 11.sp, color = QCutColors.TextSecondary)
-                    Spacer(Modifier.height(2.dp))
-                    Text("Rec.709 (SDR)", fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-
-            // Hardware GPU toggle
-            QCutCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Аппаратный кодировщик (GPU)", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Text("MediaCodec • Максимальная скорость", fontSize = 10.sp, color = QCutColors.TextSecondary)
+                QCutCard(Modifier.fillMaxWidth()) {
+                    var bitrate by remember(config.bitrateMbps) { mutableFloatStateOf(config.bitrateMbps.coerceIn(5, 100).toFloat()) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Битрейт видео", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Text("${bitrate.toInt()} Мбит/с", color = QCutColors.Accent)
                     }
-                    Switch(
-                        checked = cfg.hardwareEncoder,
-                        onCheckedChange = { onUpdateConfig(cfg.copy(hardwareEncoder = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = QCutColors.TextPrimary, checkedTrackColor = QCutColors.Accent)
-                    )
+                    Slider(value = bitrate, onValueChange = { bitrate = it },
+                        onValueChangeFinished = { onUpdateConfig(config.copy(bitrateMbps = bitrate.toInt())) },
+                        valueRange = 5f..100f)
                 }
+            }
+            if (denied) {
+                Text("Разрешите запись в хранилище, чтобы сохранить видео.", color = QCutColors.Danger,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
+            }
+            Button(
+                onClick = {
+                    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else onStartRender()
+                },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).heightIn(min = 52.dp),
+                shape = RoundedCornerShape(14.dp),
+                enabled = project.clips.isNotEmpty()
+            ) {
+                Icon(Icons.Outlined.Download, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Сохранить видео", fontWeight = FontWeight.Bold)
             }
         }
-
-        Spacer(Modifier.height(10.dp))
-        Button(
-            onClick = onStartRender,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = QCutColors.Accent)
-        ) {
-            Text("Сохранить на устройство", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-        }
-    }
-}
-
-@Composable
-private fun OptionChip(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) QCutColors.Accent else QCutColors.SurfaceElevated)
-            .clickable { onClick() }
-            .padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) QCutColors.TextPrimary else QCutColors.TextSecondary
-        )
     }
 }

@@ -5,6 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val releaseKey = providers.environmentVariable("QCUT_SIGNING_KEY_FILE").orNull
+val releasePassword = providers.environmentVariable("QCUT_STORE_PASSWORD").orNull
+require((releaseKey == null) == (releasePassword == null)) {
+    "Set both QCUT_SIGNING_KEY_FILE and QCUT_STORE_PASSWORD for signed builds."
+}
+
 android {
     namespace = "com.qcut.editor"
     compileSdk = 35
@@ -13,21 +19,30 @@ android {
         applicationId = "com.qcut.editor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-beta"
+        versionCode = 2
+        versionName = "0.2.0-beta"
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    signingConfigs {
+        if (releaseKey != null && releasePassword != null) {
+            create("qcutRelease") {
+                storeFile = file(releaseKey)
+                storeType = "PKCS12"
+                storePassword = releasePassword
+                keyAlias = "qcut"
+                keyPassword = releasePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            signingConfig = signingConfigs.findByName("qcutRelease")
         }
     }
     compileOptions {

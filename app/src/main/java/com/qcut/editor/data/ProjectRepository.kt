@@ -1,6 +1,7 @@
 package com.qcut.editor.data
 
 import android.content.Context
+import android.util.AtomicFile
 import com.qcut.editor.model.QCutProject
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -22,10 +23,18 @@ class ProjectRepository(context: Context) {
             ?: emptyList()
     }
 
-    fun saveProject(project: QCutProject) {
+    fun saveProject(project: QCutProject): QCutProject {
         val updated = project.copy(updatedAt = System.currentTimeMillis())
-        val file = File(projectsDir, "${updated.id}.json")
-        file.writeText(json.encodeToString(updated))
+        val file = AtomicFile(File(projectsDir, "${updated.id}.json"))
+        val stream = file.startWrite()
+        try {
+            stream.write(json.encodeToString(updated).toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (error: Exception) {
+            file.failWrite(stream)
+            throw error
+        }
+        return updated
     }
 
     fun deleteProject(projectId: String) {

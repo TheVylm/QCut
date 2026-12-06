@@ -90,8 +90,8 @@ data class AudioSettings(
 data class ExportConfig(
     val resolutionLabel: String = "1080p",
     val fps: Int = 60,
-    val bitrateMbps: Int = 24,
-    val codec: String = "HEVC",
+    val bitrateMbps: Int = 12,
+    val codec: String = "H.264",
     val hardwareEncoder: Boolean = true,
     val audioBitrateKbps: Int = 320
 )
