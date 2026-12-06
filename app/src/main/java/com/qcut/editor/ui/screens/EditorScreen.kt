@@ -480,8 +480,12 @@ private fun AssetSheet(
     onRecord: () -> Unit,
     onAsset: (MediaAsset) -> Unit
 ) {
+    val recordingNow by rememberUpdatedState(recording)
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = QCutColors.Surface,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { value -> value != SheetValue.Hidden || !recordingNow }
+        )) {
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
