@@ -22,10 +22,13 @@ void main() {
     );
     final words = find.text('Проверить «ну» и «короче»');
     await tester.scrollUntilVisible(words, 100);
+    await tester.ensureVisible(words);
+    await tester.pumpAndSettle();
     await tester.tap(words);
     await tester.pumpAndSettle();
     final candidate = find.text('«ну»');
     await tester.scrollUntilVisible(candidate, -100);
+    await tester.ensureVisible(candidate);
     final row = find.ancestor(of: candidate, matching: find.byType(Row)).first;
     final checkbox = tester.widget<Checkbox>(
       find.descendant(of: row, matching: find.byType(Checkbox)).first,
