@@ -32,7 +32,7 @@ internal data class AudioCut(val startMs: Long, val endMs: Long, val title: Stri
 internal data class SpeechWord(val startMs: Long, val endMs: Long, val text: String)
 
 internal class OfflineSpeech(private val context: Context) {
-    private fun modelFolder(language: SpeechLanguage) = File(context.filesDir, "speech/${language.modelName}")
+    private fun modelFolder(language: SpeechLanguage) = File(context.noBackupFilesDir, "speech/${language.modelName}")
 
     fun isInstalled(language: SpeechLanguage): Boolean = File(modelFolder(language), "am/final.mdl").isFile
 
