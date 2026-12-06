@@ -201,23 +201,21 @@ class QCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final box = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: color ?? QCut.surface,
-        borderRadius: borderRadius,
-        border: Border.all(color: borderColor ?? QCut.line),
-      ),
-      child: child,
-    );
-    if (onTap == null) return box;
+    final content = Padding(padding: padding, child: child);
     return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
+      color: color ?? QCut.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: borderRadius,
-        child: box,
+        side: BorderSide(color: borderColor ?? QCut.line),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? content
+          : InkWell(
+              onTap: onTap,
+              borderRadius: borderRadius,
+              child: content,
+            ),
     );
   }
 }
