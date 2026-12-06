@@ -45,6 +45,8 @@ class _EditorPageState extends State<EditorPage> {
   final List<Project> _redo = [];
   String? _selected;
   VideoPlayerController? _player;
+  VideoPlayerController? _musicPlayer;
+  String? _loadedMusicFile;
   Timer? _photoTimer;
   int _playhead = 0;
   int _loaded = -1;
@@ -101,7 +103,29 @@ class _EditorPageState extends State<EditorPage> {
     _selected = _project.clips.firstOrNull?.id;
     unawaited(_loadShader());
     unawaited(_loadMediaVisuals());
+    unawaited(_syncMusicPlayer());
     if (_project.clips.isNotEmpty) unawaited(_seek(0));
+  }
+
+  Future<void> _syncMusicPlayer() async {
+    final file = _project.musicFile;
+    if (file == _loadedMusicFile) return;
+    _loadedMusicFile = file;
+    final prev = _musicPlayer;
+    _musicPlayer = null;
+    await prev?.dispose();
+    if (file == null || !mounted) return;
+    try {
+      final ctrl = VideoPlayerController.file(widget.storage.media(file));
+      await ctrl.initialize();
+      await ctrl.setLooping(true);
+      await ctrl.setVolume(_hiddenTracks.contains('audio') ? 0.0 : 0.7);
+      if (!mounted) {
+        await ctrl.dispose();
+        return;
+      }
+      _musicPlayer = ctrl;
+    } catch (_) {}
   }
 
   Future<void> _loadMediaVisuals() async {
@@ -157,6 +181,7 @@ class _EditorPageState extends State<EditorPage> {
     _photoTimer?.cancel();
     _player?.removeListener(_readPlayer);
     unawaited(_player?.dispose());
+    unawaited(_musicPlayer?.dispose());
     super.dispose();
   }
 
@@ -197,6 +222,7 @@ class _EditorPageState extends State<EditorPage> {
   void _pause() {
     _photoTimer?.cancel();
     unawaited(_player?.pause());
+    unawaited(_musicPlayer?.pause());
     if (_playing && mounted) setState(() => _playing = false);
   }
 
@@ -211,6 +237,7 @@ class _EditorPageState extends State<EditorPage> {
   Future<void> _seek(int position, {bool play = false}) async {
     _photoTimer?.cancel();
     unawaited(_player?.pause());
+    unawaited(_musicPlayer?.pause());
     if (!mounted) return;
     final value = position.clamp(0, _project.durationMs).toInt();
     final index = _indexAt(value);
@@ -269,6 +296,12 @@ class _EditorPageState extends State<EditorPage> {
       );
     }
     if (!mounted || ticket != _generation || !play) return;
+    final music = _musicPlayer;
+    if (music != null && music.value.isInitialized) {
+      await music.setVolume(_hiddenTracks.contains('audio') ? 0.0 : 0.7);
+      await music.seekTo(Duration(milliseconds: value % math.max(1, music.value.duration.inMilliseconds)));
+      await music.play();
+    }
     if (clip.isImage) {
       final elapsed = Stopwatch()..start();
       final end = _startOf(index) + clip.durationMs;
@@ -313,8 +346,10 @@ class _EditorPageState extends State<EditorPage> {
       _redo.clear();
     }
     final clipsChanged = _clipsNeedReload(next.clips, _project.clips);
+    final musicChanged = next.musicFile != _project.musicFile;
     setState(() => _project = next);
     widget.onChanged(next);
+    if (musicChanged) unawaited(_syncMusicPlayer());
     if (clipsChanged) {
       _loaded = -1;
       _realAudioWave = null;
@@ -603,6 +638,32 @@ class _EditorPageState extends State<EditorPage> {
     setState(() => _activePanel = _activePanel == panel ? null : panel);
   }
 
+  Future<void> _renameProjectDialog() async {
+    final ctrl = TextEditingController(text: _project.name);
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: QCut.surface,
+        title: const Text('Название проекта'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (!mounted || nextName == null || nextName.isEmpty) return;
+    _update(_project.copyWith(name: nextName), history: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = _selectedClip;
@@ -620,11 +681,14 @@ class _EditorPageState extends State<EditorPage> {
         title: Row(
           children: [
             Flexible(
-              child: Text(
-                _project.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              child: GestureDetector(
+                onTap: _renameProjectDialog,
+                child: Text(
+                  _project.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
               ),
             ),
             const SizedBox(width: 6),
@@ -790,8 +854,22 @@ class _EditorPageState extends State<EditorPage> {
             _Tool(Icons.auto_fix_high, 'Эффекты', () => _togglePanel('effects')),
             _Tool(Icons.compare_arrows, 'Переходы', () => _togglePanel('transitions')),
             _Tool(Icons.title, 'Текст', () => _togglePanel('text')),
+            _Tool(Icons.emoji_emotions_outlined, 'Стикеры', () => _togglePanel('stickers')),
             _Tool(Icons.diamond_outlined, 'Ключ. кадры', () => _togglePanel('keyframes')),
             _Tool(Icons.crop_free, 'Маски', () => _togglePanel('masks')),
+            _Tool(
+              Icons.copy_all_outlined,
+              'Копия',
+              selected == null
+                  ? null
+                  : () {
+                      final copy = selected.copyWith(id: widget.storage.newId());
+                      final idx = _project.clips.indexOf(selected);
+                      final list = _project.clips.toList()..insert(idx + 1, copy);
+                      _selected = copy.id;
+                      _update(_project.copyWith(clips: list));
+                    },
+            ),
             _Tool(Icons.psychology_outlined, 'ИИ', () => _openAiTools()),
             _Tool(
               Icons.delete_outline,
@@ -827,8 +905,9 @@ class _EditorPageState extends State<EditorPage> {
                   'keyframes' => 'Ключевые кадры',
                   'masks' => 'Маски',
                   'text' => 'Текст и субтитры',
+                  'stickers' => 'Стикеры',
                   'speed' => 'Скорость клипа',
-                  'volume' => 'Громкость клипа',
+                  'volume' => 'Громкость и музыка',
                   _ => 'Эффекты',
                 },
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -857,6 +936,7 @@ class _EditorPageState extends State<EditorPage> {
             'speed' => _buildSpeedPanel(),
             'volume' => _buildVolumePanel(),
             'text' => _buildTextPanel(),
+            'stickers' => _buildStickersPanel(),
             _ => _buildEffectsPanel(),
           },
         ],
@@ -1227,17 +1307,72 @@ class _EditorPageState extends State<EditorPage> {
     );
   }
 
+  Widget _buildStickersPanel() {
+    const stickers = ['🔥', '✨', '❤️', '🎬', '🚀', '💥', '👑', '😎', '⚡', '🎵', '💯', '👀'];
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final emoji in stickers)
+          InkWell(
+            onTap: () {
+              final start = _playhead;
+              final end = math.min(math.max(3000, _project.durationMs), start + 3000);
+              final item = TextOverlayItem(
+                id: widget.storage.newId(),
+                text: emoji,
+                startMs: start,
+                endMs: math.max(start + 1000, end),
+                fontSize: 40,
+                animation: 'Появление',
+              );
+              _update(_project.copyWith(texts: [..._project.texts, item]));
+            },
+            borderRadius: QCut.radiusSm,
+            child: Container(
+              width: 44,
+              height: 44,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: QCut.raised,
+                borderRadius: QCut.radiusSm,
+                border: Border.all(color: QCut.line),
+              ),
+              child: Text(emoji, style: const TextStyle(fontSize: 24)),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _buildKeyframesPanel() {
+    final anims = ['Нет', 'Приближение', 'Отдаление', 'Панорама', 'Пульс'];
     final curves = ['Линейно', 'Плавный старт', 'Плавный стоп', 'S-кривая', 'Пружина'];
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final a in anims) ...[
+                ChoiceChip(
+                  label: Text(a, style: const TextStyle(fontSize: 12)),
+                  selected: _project.keyframeAnim == a,
+                  onSelected: (_) => _update(_project.copyWith(keyframeAnim: a)),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
         SizedBox(
-          height: 82,
+          height: 54,
           width: double.infinity,
           child: CustomPaint(painter: _CurvePainter(_selectedCurve)),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Row(
           children: [
             for (var i = 0; i < curves.length; i++)
@@ -1248,7 +1383,7 @@ class _EditorPageState extends State<EditorPage> {
                     onTap: () => setState(() => _selectedCurve = i),
                     borderRadius: QCut.radiusSm,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: _selectedCurve == i ? QCut.accent.withValues(alpha: 0.25) : QCut.raised,
@@ -1524,12 +1659,41 @@ class _EditorPageState extends State<EditorPage> {
                         fit: StackFit.expand,
                         children: [
                           if (clip != null)
-                            Transform.translate(
-                              offset: Offset(clip.offsetX, clip.offsetY),
-                              child: Transform.scale(
-                                scale: clip.scale,
-                                child: content,
-                              ),
+                            Builder(
+                              builder: (context) {
+                                var kScale = 1.0;
+                                var kDx = 0.0;
+                                if (_project.keyframeAnim != 'Нет' && index >= 0) {
+                                  final raw = ((_playhead - _startOf(index)) /
+                                          math.max(1, clip.durationMs))
+                                      .clamp(0.0, 1.0);
+                                  final eased = switch (_selectedCurve) {
+                                    1 => Curves.easeIn.transform(raw),
+                                    2 => Curves.easeOut.transform(raw),
+                                    3 => Curves.easeInOut.transform(raw),
+                                    4 => Curves.elasticOut.transform(raw).clamp(0.0, 1.15),
+                                    _ => raw,
+                                  };
+                                  switch (_project.keyframeAnim) {
+                                    case 'Приближение':
+                                      kScale = 1.0 + 0.35 * eased;
+                                    case 'Отдаление':
+                                      kScale = 1.35 - 0.35 * eased;
+                                    case 'Панорама':
+                                      kScale = 1.15;
+                                      kDx = (eased - 0.5) * 44;
+                                    case 'Пульс':
+                                      kScale = 1.0 + 0.14 * math.sin(eased * math.pi * 4).abs();
+                                  }
+                                }
+                                return Transform.translate(
+                                  offset: Offset(clip.offsetX + kDx, clip.offsetY),
+                                  child: Transform.scale(
+                                    scale: clip.scale * kScale,
+                                    child: content,
+                                  ),
+                                );
+                              },
                             )
                           else
                             content,

@@ -95,7 +95,7 @@ jobs:
         run: |
           version="${RELEASE_TAG#flutter-v}"
           gh release create "$RELEASE_TAG" "QCut-Flutter-v$version.apk" "QCut-Flutter-v$version.apk.sha256" \
-            --verify-tag --title "QCut $version" --generate-notes \
+            --verify-tag --title "QCut $version" --latest --generate-notes \
             --notes "QCut $version со встроенным оффлайн-распознаванием речи Vosk (RU/EN), аппаратным экспортом MP4 (Media3) и сборкой для iOS."
 
   ios:

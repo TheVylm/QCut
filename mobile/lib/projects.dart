@@ -272,6 +272,7 @@ class Project {
     this.transition = 'Растворение',
     this.transitionDuration = 0.5,
     this.mask = 'Нет',
+    this.keyframeAnim = 'Нет',
     this.musicFile,
     this.musicName,
     this.resolution = '1080p',
@@ -289,6 +290,7 @@ class Project {
   final String transition;
   final double transitionDuration;
   final String mask;
+  final String keyframeAnim;
   final String? musicFile;
   final String? musicName;
   final String resolution;
@@ -306,6 +308,7 @@ class Project {
     String? transition,
     double? transitionDuration,
     String? mask,
+    String? keyframeAnim,
     String? musicFile,
     String? musicName,
     bool clearMusic = false,
@@ -323,6 +326,7 @@ class Project {
     transition: transition ?? this.transition,
     transitionDuration: transitionDuration ?? this.transitionDuration,
     mask: mask ?? this.mask,
+    keyframeAnim: keyframeAnim ?? this.keyframeAnim,
     musicFile: clearMusic ? null : (musicFile ?? this.musicFile),
     musicName: clearMusic ? null : (musicName ?? this.musicName),
     resolution: resolution ?? this.resolution,
@@ -341,6 +345,7 @@ class Project {
     'transition': transition,
     'transitionDuration': transitionDuration,
     'mask': mask,
+    'keyframeAnim': keyframeAnim,
     'musicFile': musicFile,
     'musicName': musicName,
     'resolution': resolution,
@@ -367,6 +372,7 @@ class Project {
     transitionDuration:
         (json['transitionDuration'] as num?)?.toDouble() ?? 0.5,
     mask: json['mask'] as String? ?? 'Нет',
+    keyframeAnim: json['keyframeAnim'] as String? ?? 'Нет',
     musicFile: json['musicFile'] as String?,
     musicName: json['musicName'] as String?,
     resolution: json['resolution'] as String? ?? '1080p',

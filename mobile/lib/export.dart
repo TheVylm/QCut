@@ -415,6 +415,13 @@ class _ExportDemoPageState extends State<ExportDemoPage> {
     } catch (_) {}
   }
 
+  Future<void> _openVideo() async {
+    if (_savedUri == null) return;
+    try {
+      await _channel.invokeMethod('openUri', {'uri': _savedUri});
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final projectName = widget.project?.name ?? 'Мой монтаж';
@@ -440,6 +447,7 @@ class _ExportDemoPageState extends State<ExportDemoPage> {
                     resolution: resolution,
                     estimateMb: widget.estimateMb,
                     onShare: _share,
+                    onOpen: _openVideo,
                     onClose: () => Navigator.pop(context),
                   )
                 : failed
@@ -557,6 +565,7 @@ class _ExportDoneContent extends StatelessWidget {
     required this.resolution,
     required this.estimateMb,
     required this.onShare,
+    required this.onOpen,
     required this.onClose,
   });
 
@@ -564,6 +573,7 @@ class _ExportDoneContent extends StatelessWidget {
   final String resolution;
   final double estimateMb;
   final VoidCallback onShare;
+  final VoidCallback onOpen;
   final VoidCallback onClose;
 
   @override
@@ -635,9 +645,18 @@ class _ExportDoneContent extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         GradientButton(
-          icon: Icons.share_outlined,
-          label: 'Поделиться видео',
-          onPressed: onShare,
+          icon: Icons.play_circle_outline,
+          label: 'Открыть видео',
+          onPressed: onOpen,
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: onShare,
+            icon: const Icon(Icons.share_outlined),
+            label: const Text('Поделиться видео'),
+          ),
         ),
         const SizedBox(height: 10),
         SizedBox(

@@ -413,7 +413,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
                     _ToolGridItem(
                       icon: Icons.emoji_emotions_outlined,
                       label: 'Стикеры',
-                      onTap: () => setState(() => _tab = 2),
+                      onTap: () => _create(initialTool: 'stickers'),
                     ),
                     _ToolGridItem(
                       icon: Icons.compare_arrows,
@@ -633,26 +633,124 @@ class _ProjectsPageState extends State<ProjectsPage> {
     ];
   }
 
+  void _createFromTemplate({
+    required String name,
+    required FrameFormat format,
+    required String filter,
+    required String transition,
+    String keyframe = 'Нет',
+    String effect = 'Нет',
+  }) {
+    final store = _store;
+    if (store == null) return;
+    final project = Project(
+      id: store.newId(),
+      name: name,
+      format: format,
+      color: ColorSettings(filter: filter, filterIntensity: 80),
+      transition: transition,
+      keyframeAnim: keyframe,
+      effect: effect,
+    );
+    _update(project);
+    _edit(project);
+  }
+
   Widget _buildResourcesTab() {
+    final templates = [
+      (
+        'Reels / Shorts Кино',
+        '9:16 · Кино-фильтр · Плавное приближение',
+        Icons.movie_filter_outlined,
+        () => _createFromTemplate(
+          name: 'Reels Кино',
+          format: FrameFormat.portrait,
+          filter: 'Кино',
+          transition: 'Растворение',
+          keyframe: 'Приближение',
+        ),
+      ),
+      (
+        'YouTube Влог 4K',
+        '16:9 · Пейзаж · Переход «Сдвиг»',
+        Icons.ondemand_video,
+        () => _createFromTemplate(
+          name: 'YouTube Влог',
+          format: FrameFormat.landscape,
+          filter: 'Пейзаж',
+          transition: 'Сдвиг',
+        ),
+      ),
+      (
+        'Динамичный Эдит',
+        '9:16 · Аниме · Эффект «Глитч» + Пульс',
+        Icons.flash_on_outlined,
+        () => _createFromTemplate(
+          name: 'Динамичный Эдит',
+          format: FrameFormat.portrait,
+          filter: 'Аниме',
+          transition: 'Зум',
+          keyframe: 'Пульс',
+          effect: 'Глитч',
+        ),
+      ),
+    ];
     final packs = [
-      ('Встроенные переходы', 'Растворение, сдвиг, зум, глитч, свет', Icons.compare_arrows, true),
-      ('Локальные шрифты и титры', 'Анимированные пресеты текста', Icons.text_fields, true),
-      ('Цветовые LUT-профили', 'Кино, пейзаж, ночь, аниме', Icons.palette_outlined, true),
-      ('Звуковые эффекты и музыка', 'Базовая библиотека без роялти', Icons.music_note_outlined, true),
+      ('Встроенные переходы', 'Растворение, сдвиг, зум, размытие', Icons.compare_arrows, true),
+      ('Локальные шрифты и титры', 'Анимированные пресеты текста и эмодзи', Icons.text_fields, true),
+      ('Цветовые LUT-профили', 'Кино, пейзаж, ночь, аниме, Ч/Б, винтаж', Icons.palette_outlined, true),
+      ('Встроенный ИИ (Vosk RU/EN)', 'Автосубтитры и очистка речи офлайн', Icons.memory, true),
     ];
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         const Text(
-          'Ресурсы и шаблоны',
+          'Шаблоны и ресурсы',
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
         const Text(
-          'Все базовые пакеты, переходы и ИИ-модели уже встроены в приложение.',
+          'Выберите готовый шаблон для быстрого старта или используйте встроенные пакеты.',
           style: TextStyle(color: QCut.dim, fontSize: 13),
         ),
         const SizedBox(height: 16),
+        const PanelTitle('Готовые шаблоны'),
+        const SizedBox(height: 10),
+        for (final (title, subtitle, icon, onTap) in templates) ...[
+          QCard(
+            onTap: _store == null ? null : onTap,
+            borderColor: QCut.accent.withValues(alpha: 0.35),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    gradient: QCut.primaryGradient,
+                    borderRadius: QCut.radiusSm,
+                  ),
+                  child: Icon(icon, color: Colors.white),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                      const SizedBox(height: 2),
+                      Text(subtitle, style: const TextStyle(color: QCut.dim, fontSize: 12)),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.arrow_forward_ios, size: 15, color: QCut.accentSoft),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        const SizedBox(height: 8),
+        const PanelTitle('Встроенные ресурсы'),
+        const SizedBox(height: 10),
         for (final (title, subtitle, icon, builtIn) in packs) ...[
           QCard(
             child: Row(

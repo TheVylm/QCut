@@ -183,6 +183,17 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(true)
                     }
+                    "openUri" -> {
+                        val uriStr = call.argument<String>("uri")
+                        if (!uriStr.isNullOrEmpty()) {
+                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(uriStr), "video/mp4")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(viewIntent, "Открыть видео"))
+                        }
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -775,19 +786,28 @@ class MainActivity : FlutterActivity() {
 
         override fun getBitmap(presentationTimeUs: Long): Bitmap {
             val item = activeAt(presentationTimeUs / 1000L) ?: return empty
-            val text = item["text"] as String
+            val rawText = item["text"] as String
+            val fontFamily = item["fontFamily"] as? String ?: "Обычный"
+            val text = if (fontFamily == "Заглавный") rawText.uppercase() else rawText
             val color = (item["colorValue"] as? Number)?.toInt() ?: Color.WHITE
-            val key = "$text|$color"
+            val basePt = (item["fontSize"] as? Number)?.toFloat() ?: 22f
+            val isSticker = basePt >= 34f
+            val key = "$text|$color|$fontFamily|$basePt"
             if (lastKey == key && cached != null) return cached!!
 
             val width = (videoWidth * 0.86f).roundToInt().coerceAtLeast(1)
-            val fontSize = (min(videoWidth, videoHeight) * 0.055f).coerceAtLeast(14f)
+            val scaleFactor = basePt / 22f
+            val fontSize = (min(videoWidth, videoHeight) * 0.055f * scaleFactor).coerceAtLeast(14f)
             val pad = (fontSize * 0.3f).roundToInt()
             val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
                 textSize = fontSize
                 this.color = color
-                typeface = Typeface.DEFAULT_BOLD
-                setShadowLayer(fontSize * 0.08f, 0f, 2f, Color.BLACK)
+                typeface = when (fontFamily) {
+                    "Моно" -> Typeface.MONOSPACE
+                    "Жирный" -> Typeface.DEFAULT_BOLD
+                    else -> Typeface.DEFAULT_BOLD
+                }
+                if (!isSticker) setShadowLayer(fontSize * 0.08f, 0f, 2f, Color.BLACK)
             }
             val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, (width - 2 * pad).coerceAtLeast(1))
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
@@ -797,7 +817,7 @@ class MainActivity : FlutterActivity() {
 
             return Bitmap.createBitmap(width, (layout.height + 2 * pad).coerceAtLeast(1), Bitmap.Config.ARGB_8888).also { bmp ->
                 Canvas(bmp).apply {
-                    drawColor(0x99000000.toInt())
+                    if (!isSticker) drawColor(0x99000000.toInt())
                     translate(pad.toFloat(), pad.toFloat())
                     layout.draw(this)
                 }
@@ -806,10 +826,16 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
-            OverlaySettings.Builder()
-                .setBackgroundFrameAnchor(0f, -0.72f)
-                .setOverlayFrameAnchor(0f, -1f)
+        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+            val item = activeAt(presentationTimeUs / 1000L)
+            val ox = (item?.get("offsetX") as? Number)?.toFloat() ?: 0f
+            val oy = (item?.get("offsetY") as? Number)?.toFloat() ?: 0f
+            val anchorX = (ox / 180f).coerceIn(-0.75f, 0.75f)
+            val anchorY = (-0.72f - (oy / 260f)).coerceIn(-0.9f, 0.9f)
+            return OverlaySettings.Builder()
+                .setBackgroundFrameAnchor(anchorX, anchorY)
+                .setOverlayFrameAnchor(0f, -0.5f)
                 .build()
+        }
     }
 }

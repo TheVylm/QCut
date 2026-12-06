@@ -72,7 +72,7 @@ import UIKit
         self.exportState = "idle"
         self.exportProgress = 0
         result(true)
-      case "shareUri":
+      case "shareUri", "openUri":
         if let uriStr = (call.arguments as? [String: Any])?["uri"] as? String {
           let url = URL(fileURLWithPath: uriStr)
           DispatchQueue.main.async {
