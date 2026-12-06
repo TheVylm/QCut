@@ -561,9 +561,13 @@ class _SpeechReviewPageState extends State<SpeechReviewPage> {
                           ),
                           Expanded(
                             child: Text(
-                              '${formatTime(cut.start, tenths: true)} – ${formatTime(cut.end, tenths: true)}   ${cut.label}',
+                              cut.label,
                               style: const TextStyle(fontSize: 13),
                             ),
+                          ),
+                          Text(
+                            '${formatTime(cut.start, tenths: true)} – ${formatTime(cut.end, tenths: true)}',
+                            style: QCut.mono,
                           ),
                           IconButton(
                             onPressed: () => setState(() {
