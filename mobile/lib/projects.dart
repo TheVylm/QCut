@@ -26,6 +26,9 @@ class TimelineClip {
     required this.outMs,
     this.speed = 1.0,
     this.volume = 1.0,
+    this.offsetX = 0.0,
+    this.offsetY = 0.0,
+    this.scale = 1.0,
   });
 
   final String id;
@@ -37,6 +40,9 @@ class TimelineClip {
   final int outMs;
   final double speed;
   final double volume;
+  final double offsetX;
+  final double offsetY;
+  final double scale;
 
   int get durationMs => ((outMs - inMs) / speed).round().clamp(100, 36000000);
 
@@ -46,6 +52,9 @@ class TimelineClip {
     int? outMs,
     double? speed,
     double? volume,
+    double? offsetX,
+    double? offsetY,
+    double? scale,
   }) => TimelineClip(
     id: id ?? this.id,
     name: name,
@@ -56,6 +65,9 @@ class TimelineClip {
     outMs: outMs ?? this.outMs,
     speed: speed ?? this.speed,
     volume: volume ?? this.volume,
+    offsetX: offsetX ?? this.offsetX,
+    offsetY: offsetY ?? this.offsetY,
+    scale: scale ?? this.scale,
   );
 
   Map<String, Object> toJson() => {
@@ -68,6 +80,9 @@ class TimelineClip {
     'outMs': outMs,
     'speed': speed,
     'volume': volume,
+    'offsetX': offsetX,
+    'offsetY': offsetY,
+    'scale': scale,
   };
 
   factory TimelineClip.fromJson(Map<String, dynamic> json) => TimelineClip(
@@ -80,6 +95,9 @@ class TimelineClip {
     outMs: json['outMs'] as int,
     speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
     volume: (json['volume'] as num?)?.toDouble() ?? 1.0,
+    offsetX: (json['offsetX'] as num?)?.toDouble() ?? 0.0,
+    offsetY: (json['offsetY'] as num?)?.toDouble() ?? 0.0,
+    scale: (json['scale'] as num?)?.toDouble() ?? 1.0,
   );
 }
 

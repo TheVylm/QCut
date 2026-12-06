@@ -59,6 +59,11 @@ class _EditorPageState extends State<EditorPage> {
   final Set<String> _hiddenTracks = {};
   final Set<String> _lockedTracks = {};
 
+  Offset _gestureBaseOffset = Offset.zero;
+  double _gestureBaseScale = 1.0;
+  Offset _gestureFocalStart = Offset.zero;
+  double _reorderAccumDx = 0.0;
+
   TimelineClip? get _selectedClip {
     for (final clip in _project.clips) {
       if (clip.id == _selected) return clip;
@@ -234,13 +239,21 @@ class _EditorPageState extends State<EditorPage> {
     if (mounted && ticket == _generation) setState(() => _playing = true);
   }
 
+  bool _clipsNeedReload(List<TimelineClip> a, List<TimelineClip> b) {
+    if (a.length != b.length) return true;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].file != b[i].file) return true;
+    }
+    return false;
+  }
+
   void _update(Project next, {bool history = true}) {
     if (history) {
       if (_undo.length == 32) _undo.removeAt(0);
       _undo.add(_project);
       _redo.clear();
     }
-    final clipsChanged = !identical(next.clips, _project.clips);
+    final clipsChanged = _clipsNeedReload(next.clips, _project.clips);
     setState(() => _project = next);
     widget.onChanged(next);
     if (clipsChanged) {
@@ -1269,43 +1282,91 @@ class _EditorPageState extends State<EditorPage> {
                     color: Colors.black,
                     border: Border.all(color: QCut.line.withValues(alpha: 0.6)),
                   ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      content,
-                      if (activeTexts.isNotEmpty)
-                        Positioned(
-                          left: 12,
-                          right: 12,
-                          bottom: 18,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final t in activeTexts)
-                                Container(
-                                  margin: const EdgeInsets.only(top: 4),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.55),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    t.text,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: Color(t.colorValue),
-                                      fontSize: t.isSubtitle ? 14 : 18,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                            ],
+                  child: GestureDetector(
+                    onDoubleTap: clip == null
+                        ? null
+                        : () => _replace(
+                            clip,
+                            [clip.copyWith(offsetX: 0, offsetY: 0, scale: 1.0)],
                           ),
-                        ),
-                    ],
+                    onScaleStart: clip == null
+                        ? null
+                        : (details) {
+                            _gestureBaseOffset =
+                                Offset(clip.offsetX, clip.offsetY);
+                            _gestureBaseScale = clip.scale;
+                            _gestureFocalStart = details.focalPoint;
+                          },
+                    onScaleUpdate: clip == null
+                        ? null
+                        : (details) {
+                            final delta =
+                                details.focalPoint - _gestureFocalStart;
+                            final nextScale = (_gestureBaseScale * details.scale)
+                                .clamp(0.35, 4.0);
+                            final nextOffset = _gestureBaseOffset + delta;
+                            final idx = _project.clips.indexOf(clip);
+                            if (idx < 0) return;
+                            final updated = _project.clips.toList()
+                              ..[idx] = clip.copyWith(
+                                offsetX: nextOffset.dx,
+                                offsetY: nextOffset.dy,
+                                scale: nextScale,
+                              );
+                            _update(
+                              _project.copyWith(clips: updated),
+                              history: false,
+                            );
+                          },
+                    child: ClipRect(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (clip != null)
+                            Transform.translate(
+                              offset: Offset(clip.offsetX, clip.offsetY),
+                              child: Transform.scale(
+                                scale: clip.scale,
+                                child: content,
+                              ),
+                            )
+                          else
+                            content,
+                          if (activeTexts.isNotEmpty)
+                            Positioned(
+                              left: 12,
+                              right: 12,
+                              bottom: 18,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (final t in activeTexts)
+                                    Container(
+                                      margin: const EdgeInsets.only(top: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(alpha: 0.55),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        t.text,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Color(t.colorValue),
+                                          fontSize: t.isSubtitle ? 14 : 18,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               );
@@ -1425,12 +1486,15 @@ class _EditorPageState extends State<EditorPage> {
 
       var start = 0;
       final tiles = <Widget>[];
-      for (final clip in _project.clips) {
+      for (var clipIndex = 0; clipIndex < _project.clips.length; clipIndex++) {
+        final clip = _project.clips[clipIndex];
         final offset = start;
         final left = origin + start * _zoom / 1000;
-        final width = clip.durationMs * _zoom / 1000;
+        final width = math.max(24.0, clip.durationMs * _zoom / 1000);
         start += clip.durationMs;
         if (left + width <= trackAreaLeft || left >= box.maxWidth) continue;
+        final isSelected = clip.id == _selected;
+        final locked = _lockedTracks.contains('video');
         tiles.add(
           Positioned(
             left: left,
@@ -1442,13 +1506,40 @@ class _EditorPageState extends State<EditorPage> {
                 setState(() => _selected = clip.id);
                 unawaited(_seek(offset));
               },
+              onLongPressStart: locked
+                  ? null
+                  : (_) {
+                      setState(() => _selected = clip.id);
+                      _reorderAccumDx = 0;
+                    },
+              onLongPressMoveUpdate: locked
+                  ? null
+                  : (details) {
+                      _reorderAccumDx += details.offsetFromOrigin.dx - _reorderAccumDx;
+                      final idx = _project.clips.indexOf(clip);
+                      if (idx < 0) return;
+                      if (details.offsetFromOrigin.dx > 44 &&
+                          idx + 1 < _project.clips.length) {
+                        final list = _project.clips.toList();
+                        final tmp = list[idx];
+                        list[idx] = list[idx + 1];
+                        list[idx + 1] = tmp;
+                        _update(_project.copyWith(clips: list));
+                      } else if (details.offsetFromOrigin.dx < -44 && idx > 0) {
+                        final list = _project.clips.toList();
+                        final tmp = list[idx];
+                        list[idx] = list[idx - 1];
+                        list[idx - 1] = tmp;
+                        _update(_project.copyWith(clips: list));
+                      }
+                    },
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: QCut.raised,
                   borderRadius: QCut.radiusSm,
                   border: Border.all(
-                    color: clip.id == _selected ? QCut.accent : QCut.line,
-                    width: clip.id == _selected ? 2 : 1,
+                    color: isSelected ? Colors.white : QCut.line,
+                    width: isSelected ? 2 : 1,
                   ),
                 ),
                 child: ClipRRect(
@@ -1463,8 +1554,8 @@ class _EditorPageState extends State<EditorPage> {
                         ),
                       Positioned(
                         bottom: 1,
-                        left: 3,
-                        right: 3,
+                        left: isSelected ? 14 : 3,
+                        right: isSelected ? 14 : 3,
                         child: ColoredBox(
                           color: QCut.stage.withValues(alpha: .72),
                           child: Padding(
@@ -1480,6 +1571,65 @@ class _EditorPageState extends State<EditorPage> {
                           ),
                         ),
                       ),
+                      if (isSelected && !locked) ...[
+                        // Левая белая ручка CapCut (изменение inMs от 0 до outMs - 200)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: 14,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onHorizontalDragUpdate: (d) {
+                              final deltaMs = (d.delta.dx * 1000 / _zoom * clip.speed).round();
+                              final nextIn = (clip.inMs + deltaMs).clamp(0, clip.outMs - 200);
+                              final idx = _project.clips.indexOf(clip);
+                              if (idx < 0 || nextIn == clip.inMs) return;
+                              final list = _project.clips.toList()
+                                ..[idx] = clip.copyWith(inMs: nextIn);
+                              _update(_project.copyWith(clips: list), history: false);
+                            },
+                            child: Container(
+                              color: Colors.white,
+                              alignment: Alignment.center,
+                              child: Container(
+                                width: 2,
+                                height: 16,
+                                color: QCut.stage,
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Правая белая ручка CapCut (изменение outMs от inMs + 200 до sourceMs)
+                        Positioned(
+                          right: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: 14,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onHorizontalDragUpdate: (d) {
+                              final deltaMs = (d.delta.dx * 1000 / _zoom * clip.speed).round();
+                              final nextOut = (clip.outMs + deltaMs)
+                                  .clamp(clip.inMs + 200, clip.sourceMs);
+                              final idx = _project.clips.indexOf(clip);
+                              if (idx < 0 || nextOut == clip.outMs) return;
+                              final list = _project.clips.toList()
+                                ..[idx] = clip.copyWith(outMs: nextOut);
+                              _update(_project.copyWith(clips: list), history: false);
+                            },
+                            child: Container(
+                              color: Colors.white,
+                              alignment: Alignment.center,
+                              child: Container(
+                                width: 2,
+                                height: 16,
+                                color: QCut.stage,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
